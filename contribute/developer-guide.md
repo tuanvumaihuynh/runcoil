@@ -100,7 +100,8 @@ The server listens on two ports:
   - `/livez`: the process is alive
   - `/readyz`: the database answers, the dispatcher takes workers, and the server is
     not shutting down
-- `7070`, the dispatcher port, with the worker protocol, `runcoil.v1.WorkerService`
+- `7070`, the dispatcher port, with the worker protocol, `runcoil.v1.WorkerService`,
+  and the client API, `runcoil.v1.ClientService`, over HTTP/2 only
 
 ## Configuration
 

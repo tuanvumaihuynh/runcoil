@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -11,11 +12,13 @@ import (
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
 	"connectrpc.com/connect/v2/connectproto"
+	"connectrpc.com/validate"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/runcoil/runcoil/internal/apperr"
+	"github.com/runcoil/runcoil/internal/connectutil"
 	"github.com/runcoil/runcoil/internal/services"
 	runcoilv1 "github.com/runcoil/runcoil/proto/gen/go/runcoil/v1"
 	"github.com/runcoil/runcoil/proto/gen/go/runcoil/v1/runcoilv1connect"
@@ -24,11 +27,20 @@ import (
 func newClient(t *testing.T, apiKeyService *fakeAPIKeyService, runService *fakeRunService, key string) runcoilv1connect.ClientServiceClient {
 	t.Helper()
 
-	server := httptest.NewServer(newTestServer(t, Config{Port: 8080}, testServices{apiKey: apiKeyService, run: runService}))
-	t.Cleanup(server.Close)
+	server := connect.NewServer(
+		connectutil.ErrorInterceptor(slog.New(slog.DiscardHandler)),
+		validate.NewServerInterceptor(),
+	)
+	runcoilv1connect.RegisterClientServiceHandler(server, NewClientHandler(apiKeyService, runService))
+
+	mux := http.NewServeMux()
+	connecthttp.Mount(mux, server)
+
+	httpServer := httptest.NewServer(mux)
+	t.Cleanup(httpServer.Close)
 
 	return runcoilv1connect.NewClientServiceClient(
-		connect.NewClient(connecthttp.NewTransport(server.Client(), server.URL), bearer(key)),
+		connect.NewClient(connecthttp.NewTransport(httpServer.Client(), httpServer.URL), bearer(key)),
 	)
 }
 
@@ -144,30 +156,6 @@ func TestInvokeRefused(t *testing.T) {
 			assert.Equal(t, tt.wantErr, detail.GetCode())
 		})
 	}
-}
-
-func TestInvokeRefusesAnInputOverTheLimit(t *testing.T) {
-	client := newClient(t, &fakeAPIKeyService{}, &fakeRunService{}, testLiveKey)
-
-	_, err := client.Invoke(context.Background(), &runcoilv1.InvokeRequest{
-		App:   "shop",
-		Task:  "charge",
-		Input: string(make([]byte, clientReadMaxBytes+1)),
-	})
-
-	var connectErr *connect.Error
-	require.True(t, errors.As(err, &connectErr), err)
-	assert.Equal(t, connect.CodeResourceExhausted, connectErr.Code())
-}
-
-func TestClientAPILeavesTheDashboardRoutes(t *testing.T) {
-	h := newTestServer(t, Config{Port: 8080}, testServices{})
-
-	rec := do(t, h, call{method: http.MethodGet, path: "/livez"})
-	assert.Equal(t, http.StatusOK, rec.Code)
-
-	rec = do(t, h, call{method: http.MethodGet, path: "/api/v1/me", token: testToken})
-	assert.Equal(t, http.StatusOK, rec.Code)
 }
 
 func errorDetail(t *testing.T, err *connect.Error) *runcoilv1.ErrorDetail {

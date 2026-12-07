@@ -84,7 +84,7 @@ func newTestService(t *testing.T, port int) *Service {
 	t.Helper()
 
 	cfg := Config{Port: port, ClaimInterval: time.Hour, HeartbeatInterval: time.Hour, WorkerTTL: 2 * time.Hour}
-	return New(cfg, slog.New(slog.DiscardHandler), fakeWorkerStore{}, nil, nil)
+	return New(cfg, slog.New(slog.DiscardHandler), fakeWorkerStore{}, nil, nil, nil)
 }
 
 // start serves s on a listener of its own and returns its base URL and the result of serve.
@@ -196,6 +196,36 @@ func TestAMessageOverTheReadLimitIsRefused(t *testing.T) {
 		Outcome: &runcoilv1.CompleteStepRequest_Output{Output: make([]byte, readMaxBytes+1)},
 	})
 
+	assert.Equal(t, connect.CodeResourceExhausted, connect.CodeOf(err))
+}
+
+type fakeClientHandler struct {
+	runcoilv1connect.UnimplementedClientServiceHandler
+}
+
+func (fakeClientHandler) Invoke(context.Context, *runcoilv1.InvokeRequest) (*runcoilv1.InvokeResponse, error) {
+	return &runcoilv1.InvokeResponse{RunId: "r1"}, nil
+}
+
+func TestServesTheClientAPI(t *testing.T) {
+	cfg := Config{Port: 7070, ClaimInterval: time.Hour, HeartbeatInterval: time.Hour, WorkerTTL: 2 * time.Hour}
+	s := New(cfg, slog.New(slog.DiscardHandler), fakeWorkerStore{}, nil, nil, fakeClientHandler{})
+	base, done := start(t, s)
+	defer func() {
+		s.Stop()
+		assert.NoError(t, wait(t, done))
+	}()
+
+	client := runcoilv1connect.NewClientServiceClient(connect.NewClient(connecthttp.NewTransport(h2Client(), base)))
+
+	res, err := client.Invoke(context.Background(), &runcoilv1.InvokeRequest{App: "shop", Task: "charge"})
+	require.NoError(t, err)
+	assert.Equal(t, "r1", res.GetRunId())
+
+	_, err = client.Invoke(context.Background(), &runcoilv1.InvokeRequest{App: "shop"})
+	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err), "the request rules apply")
+
+	_, err = client.Invoke(context.Background(), &runcoilv1.InvokeRequest{App: "shop", Task: "charge", Input: string(make([]byte, readMaxBytes+1))})
 	assert.Equal(t, connect.CodeResourceExhausted, connect.CodeOf(err))
 }
 

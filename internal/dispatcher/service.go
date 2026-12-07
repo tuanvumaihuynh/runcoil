@@ -15,6 +15,7 @@ import (
 
 	"github.com/runcoil/runcoil/internal/domain"
 	"github.com/runcoil/runcoil/internal/store"
+	"github.com/runcoil/runcoil/proto/gen/go/runcoil/v1/runcoilv1connect"
 )
 
 // shutdownTimeout bounds how long a stop waits for the open calls to return and the last
@@ -81,7 +82,7 @@ func (c RetryConfig) Policy() domain.RetryPolicy {
 
 // RegisterFlags declares every key with its default and help text.
 func (c *Config) RegisterFlags(fs *pflag.FlagSet) {
-	fs.IntVar(&c.Port, "dispatcher.port", 7070, "Port of the worker protocol.")
+	fs.IntVar(&c.Port, "dispatcher.port", 7070, "Port of the worker protocol and the client API, over HTTP/2.")
 	fs.DurationVar(&c.ClaimInterval, "dispatcher.claim-interval", time.Second, "How often the dispatcher claims queued Runs for the workers with free slots.")
 	fs.DurationVar(&c.HeartbeatInterval, "dispatcher.heartbeat-interval", 10*time.Second, "How often a worker sends a heartbeat, and the server a keepalive.")
 	fs.DurationVar(&c.WorkerTTL, "dispatcher.worker-ttl", 30*time.Second, "With no heartbeat for longer than this, a worker session ends.")
@@ -123,6 +124,8 @@ type Service struct {
 	runStore    store.RunStore
 	apiKeyStore store.APIKeyStore
 
+	clientHandler runcoilv1connect.ClientServiceHandler
+
 	// id is this dispatcher's. Each stream it holds carries it, and a claim checks it,
 	// so only the dispatcher holding a worker's stream claims Runs for that worker.
 	id uuid.UUID
@@ -141,19 +144,28 @@ type Service struct {
 	stopOnce sync.Once
 }
 
-// New creates the dispatcher. It serves and claims nothing until Run.
-func New(cfg Config, logger *slog.Logger, workerStore store.WorkerStore, runStore store.RunStore, apiKeyStore store.APIKeyStore) *Service {
+// New creates the dispatcher. It serves and claims nothing until Run. It serves
+// clientHandler beside the worker protocol, when it is not nil.
+func New(
+	cfg Config,
+	logger *slog.Logger,
+	workerStore store.WorkerStore,
+	runStore store.RunStore,
+	apiKeyStore store.APIKeyStore,
+	clientHandler runcoilv1connect.ClientServiceHandler,
+) *Service {
 	return &Service{
-		cfg:         cfg,
-		logger:      logger,
-		workerStore: workerStore,
-		runStore:    runStore,
-		apiKeyStore: apiKeyStore,
-		id:          uuid.NewV7(),
-		streams:     make(map[uuid.UUID]*stream),
-		beats:       make(map[uuid.UUID]time.Time),
-		keyUses:     make(map[uuid.UUID]time.Time),
-		stopped:     make(chan struct{}),
+		cfg:           cfg,
+		logger:        logger,
+		workerStore:   workerStore,
+		runStore:      runStore,
+		apiKeyStore:   apiKeyStore,
+		clientHandler: clientHandler,
+		id:            uuid.NewV7(),
+		streams:       make(map[uuid.UUID]*stream),
+		beats:         make(map[uuid.UUID]time.Time),
+		keyUses:       make(map[uuid.UUID]time.Time),
+		stopped:       make(chan struct{}),
 	}
 }
 

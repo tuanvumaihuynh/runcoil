@@ -3,24 +3,13 @@ package api
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"uuid"
 
-	"connectrpc.com/connect/v2"
-	"connectrpc.com/connect/v2/connecthttp"
-	"connectrpc.com/validate"
-
 	"github.com/runcoil/runcoil/internal/connectutil"
-	"github.com/runcoil/runcoil/internal/domain"
 	"github.com/runcoil/runcoil/internal/services"
 	runcoilv1 "github.com/runcoil/runcoil/proto/gen/go/runcoil/v1"
 	"github.com/runcoil/runcoil/proto/gen/go/runcoil/v1/runcoilv1connect"
 )
-
-// clientReadMaxBytes is the largest message a client may send. In JSON the input is a
-// string, and escaping a control character takes six bytes, so an input at its limit may
-// take six times its size; the service checks the input's own size.
-const clientReadMaxBytes = 6*domain.MaxInputBytes + 64<<10
 
 var _ runcoilv1connect.ClientServiceHandler = clientHandler{}
 
@@ -33,18 +22,10 @@ type clientHandler struct {
 	runService    services.RunService
 }
 
-// mountClientAPI serves the client API on mux, beside the dashboard API.
-func (s *Service) mountClientAPI(mux *http.ServeMux) {
-	server := connect.NewServer(
-		connectutil.ErrorInterceptor(s.logger),
-		validate.NewServerInterceptor(),
-	)
-	runcoilv1connect.RegisterClientServiceHandler(server, clientHandler{
-		apiKeyService: s.apiKeyService,
-		runService:    s.runService,
-	})
-
-	connecthttp.Mount(mux, server, connecthttp.WithReadMaxBytes(clientReadMaxBytes))
+// NewClientHandler returns the handler of the client API. The dispatcher serves it beside
+// the worker protocol, so the SDK calls one address.
+func NewClientHandler(apiKeyService services.APIKeyService, runService services.RunService) runcoilv1connect.ClientServiceHandler {
+	return clientHandler{apiKeyService: apiKeyService, runService: runService}
 }
 
 // Invoke creates a Run of a Task in the project of the API key.

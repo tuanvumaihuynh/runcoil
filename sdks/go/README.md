@@ -93,9 +93,21 @@ func main() {
 
 `charge` and `sendReceipt` stand for your own code.
 
-Set `RUNCOIL_URL` to the server's worker port and `RUNCOIL_API_KEY` to your project's API
+Set `RUNCOIL_URL` to the server's Connect port and `RUNCOIL_API_KEY` to your project's API
 key, then run it. The [quickstart](https://docs.runcoil.dev/start/quickstart/) starts a
 local server for you.
+
+## Start a Run from your code
+
+`Invoke` starts a Run of a Task from anywhere in your application, with the same client:
+
+```go
+runID, err := client.Invoke(ctx, "shop", "process-order", orderInput{OrderID: "42"},
+	runcoil.IdempotencyKey("order-42"), // a resend returns the same Run
+)
+```
+
+`runcoil.Delay(d)` makes the Run wait `d` before a worker starts it.
 
 ## Retries and schedules
 

@@ -17,18 +17,22 @@ import (
 )
 
 // InvokeTask creates a Run of a Task of the project and returns its ID. Input is JSON
-// text; empty input is no input, and a zero delay is no delay. With an idempotency key, a resend of the same request
-// within the idempotency window returns the same Run, and the same key with another
-// request is refused with the ID of the Run that holds it.
+// text; empty input is no input, and a delay under a microsecond is no delay. With an
+// idempotency key, a resend of the same request within the idempotency window returns the
+// same Run, and the same key with another request is refused with the ID of the Run that
+// holds it.
 func (s *Service) InvokeTask(ctx context.Context, params services.InvokeTaskParams) (uuid.UUID, error) {
 	input := params.Input
 	if len(input) == 0 {
 		input = nil
 	}
 
-	delay := params.Delay
-	if delay != nil && *delay <= 0 {
-		delay = nil
+	// PostgreSQL keeps an interval in microseconds, so a shorter delay would be stored as
+	// zero yet still send the Run through run_delayed.
+	var delay *time.Duration
+	if params.Delay != nil && *params.Delay >= time.Microsecond {
+		d := params.Delay.Truncate(time.Microsecond)
+		delay = &d
 	}
 
 	if len(input) > domain.MaxInputBytes {
@@ -51,13 +55,15 @@ func (s *Service) InvokeTask(ctx context.Context, params services.InvokeTaskPara
 		Fingerprint:    fingerprint(params.App, params.Task, input, delay),
 		KeyTTL:         s.cfg.IdempotencyWindow,
 	})
-	switch {
-	case errors.Is(err, domain.ErrTaskNotFound):
-		return uuid.Nil(), ErrTaskNotFound
-	case errors.Is(err, domain.ErrIdempotencyConflict):
-		return uuid.Nil(), apperr.Conflict(apperr.CodeIdempotencyConflict,
-			"idempotency key was sent with another request").WithDetail("run_id", runID.String())
-	case err != nil:
+	if err != nil {
+		switch {
+		case errors.Is(err, domain.ErrTaskNotFound):
+			return uuid.Nil(), ErrTaskNotFound
+		case errors.Is(err, domain.ErrIdempotencyConflict):
+			return uuid.Nil(), apperr.Conflict(apperr.CodeIdempotencyConflict,
+				"idempotency key was sent with another request").WithDetail("run_id", runID.String())
+		}
+
 		return uuid.Nil(), fmt.Errorf("invoke task: %w", err)
 	}
 

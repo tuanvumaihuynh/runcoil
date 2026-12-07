@@ -511,15 +511,15 @@ func (s *Store) InvokeTask(ctx context.Context, params store.InvokeTaskParams) (
 
 		return nil
 	})
-	if errors.Is(err, domain.ErrIdempotencyConflict) {
-		return runID, domain.ErrIdempotencyConflict
-	}
-
-	if errors.Is(err, domain.ErrTaskNotFound) {
-		return uuid.Nil(), domain.ErrTaskNotFound
-	}
-
 	if err != nil {
+		if errors.Is(err, domain.ErrIdempotencyConflict) {
+			return runID, domain.ErrIdempotencyConflict
+		}
+
+		if errors.Is(err, domain.ErrTaskNotFound) {
+			return uuid.Nil(), domain.ErrTaskNotFound
+		}
+
 		return uuid.Nil(), fmt.Errorf("invoke task in transaction: %w", err)
 	}
 
@@ -556,7 +556,6 @@ func (s *Store) claimIdempotencyKey(ctx context.Context, tx DB, params store.Inv
 	}
 
 	if !bytes.Equal(held.Fingerprint, params.Fingerprint) {
-		// The caller reads the Run that holds the key from the returned ID.
 		return held.TargetID, false, domain.ErrIdempotencyConflict
 	}
 

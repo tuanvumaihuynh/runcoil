@@ -148,3 +148,18 @@ func TestFingerprint(t *testing.T) {
 		assert.NotEqual(t, base, other, name)
 	}
 }
+
+func TestInvokeTaskTakesADelayUnderAMicrosecondAsNone(t *testing.T) {
+	runStore := &fakeInvokeStore{}
+	tiny := 500 * time.Nanosecond
+	odd := time.Second + 1500*time.Nanosecond
+
+	_, err := New(Config{}, runStore).InvokeTask(context.Background(), services.InvokeTaskParams{App: "shop", Task: "charge", Delay: &tiny})
+	require.NoError(t, err)
+	_, err = New(Config{}, runStore).InvokeTask(context.Background(), services.InvokeTaskParams{App: "shop", Task: "charge", Delay: &odd})
+	require.NoError(t, err)
+
+	assert.Nil(t, runStore.invoked[0].Delay)
+	require.NotNil(t, runStore.invoked[1].Delay)
+	assert.Equal(t, time.Second+time.Microsecond, *runStore.invoked[1].Delay)
+}

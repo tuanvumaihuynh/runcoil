@@ -17,9 +17,10 @@ import (
 	"github.com/runcoil/runcoil/proto/gen/go/runcoil/v1/runcoilv1connect"
 )
 
-// clientReadMaxBytes is the largest message a client may send: an input at its limit, with
-// room for the rest of the message. A larger one is refused with resource_exhausted.
-const clientReadMaxBytes = domain.MaxInputBytes + 64<<10
+// clientReadMaxBytes is the largest message a client may send. In JSON the input is a
+// string, and escaping a control character takes six bytes, so an input at its limit may
+// take six times its size; the service checks the input's own size.
+const clientReadMaxBytes = 6*domain.MaxInputBytes + 64<<10
 
 var _ runcoilv1connect.ClientServiceHandler = clientHandler{}
 

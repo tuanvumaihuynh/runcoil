@@ -1,5 +1,3 @@
-// Package connectutil holds what every Connect service of the server shares: the error
-// translation and the bearer token.
 package connectutil
 
 import (

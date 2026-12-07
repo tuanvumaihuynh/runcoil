@@ -4,7 +4,6 @@ CREATE TABLE idempotency_keys (
     project_id  uuid NOT NULL REFERENCES projects (id),
     scope       text NOT NULL CHECK (scope IN ('invoke')),
     key         text NOT NULL,
-    fingerprint bytea NOT NULL,
     target_id   uuid NOT NULL,
     expires_at  timestamptz NOT NULL,
     CONSTRAINT idempotency_keys_pkey PRIMARY KEY (project_id, scope, key)

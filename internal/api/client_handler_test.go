@@ -97,7 +97,6 @@ func TestInvokeRefused(t *testing.T) {
 		err      error
 		wantCode connect.Code
 		wantErr  runcoilv1.ErrorCode
-		wantRun  string
 	}{
 		{
 			name:     "no api key",
@@ -125,15 +124,6 @@ func TestInvokeRefused(t *testing.T) {
 			err:      apperr.NotFound(apperr.CodeTaskNotFound, "task not found"),
 			wantCode: connect.CodeNotFound,
 		},
-		{
-			name:     "a key sent with another request",
-			key:      testLiveKey,
-			req:      &runcoilv1.InvokeRequest{App: "shop", Task: "charge", IdempotencyKey: "k"},
-			err:      apperr.Conflict(apperr.CodeIdempotencyConflict, "key in use").WithDetail("run_id", testRunID.String()),
-			wantCode: connect.CodeAlreadyExists,
-			wantErr:  runcoilv1.ErrorCode_ERROR_CODE_IDEMPOTENCY_CONFLICT,
-			wantRun:  testRunID.String(),
-		},
 	}
 
 	for _, tt := range tests {
@@ -152,7 +142,6 @@ func TestInvokeRefused(t *testing.T) {
 
 			detail := errorDetail(t, connectErr)
 			assert.Equal(t, tt.wantErr, detail.GetCode())
-			assert.Equal(t, tt.wantRun, detail.GetRunId())
 		})
 	}
 }

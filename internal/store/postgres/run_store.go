@@ -1,7 +1,6 @@
 package postgres
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -472,16 +471,15 @@ func (s *Store) GetRunDetail(ctx context.Context, projectID, runID uuid.UUID) (d
 const idempotencyScopeInvoke = "invoke"
 
 // InvokeTask creates a Run of a Task in one transaction with the claim of its idempotency
-// key, so a Run is never made without its key or a key kept without its Run. It returns
-// domain.ErrTaskNotFound when the project has no such Task, and the Run that holds the key
-// with domain.ErrIdempotencyConflict when the key was sent with another request.
+// key, so a Run is never made without its key or a key kept without its Run. A key another
+// call already holds returns that call's Run. It returns domain.ErrTaskNotFound when the
+// project has no such Task.
 func (s *Store) InvokeTask(ctx context.Context, params store.InvokeTaskParams) (uuid.UUID, error) {
 	var runID uuid.UUID
 	err := s.db.WithTx(ctx, func(tx DB) error {
 		if params.IdempotencyKey != nil {
 			heldBy, claimed, err := s.claimIdempotencyKey(ctx, tx, params)
 			if err != nil {
-				runID = heldBy
 				return err
 			}
 
@@ -512,10 +510,6 @@ func (s *Store) InvokeTask(ctx context.Context, params store.InvokeTaskParams) (
 		return nil
 	})
 	if err != nil {
-		if errors.Is(err, domain.ErrIdempotencyConflict) {
-			return runID, domain.ErrIdempotencyConflict
-		}
-
 		if errors.Is(err, domain.ErrTaskNotFound) {
 			return uuid.Nil(), domain.ErrTaskNotFound
 		}
@@ -526,17 +520,15 @@ func (s *Store) InvokeTask(ctx context.Context, params store.InvokeTaskParams) (
 	return runID, nil
 }
 
-// claimIdempotencyKey claims the key of an Invoke for the Run params.ID. When another
-// request holds the key, it returns that request's Run and claimed false, or
-// domain.ErrIdempotencyConflict when that request was a different one.
+// claimIdempotencyKey claims the key of an Invoke for the Run params.ID. When another call
+// holds the key, it returns that call's Run and claimed false.
 func (s *Store) claimIdempotencyKey(ctx context.Context, tx DB, params store.InvokeTaskParams) (uuid.UUID, bool, error) {
 	_, err := s.queries.IdempotencyKeyClaim(ctx, tx, gen.IdempotencyKeyClaimParams{
-		ProjectID:   params.ProjectID,
-		Scope:       idempotencyScopeInvoke,
-		Key:         *params.IdempotencyKey,
-		Fingerprint: params.Fingerprint,
-		TargetID:    params.ID,
-		ExpiresIn:   interval(&params.KeyTTL),
+		ProjectID: params.ProjectID,
+		Scope:     idempotencyScopeInvoke,
+		Key:       *params.IdempotencyKey,
+		TargetID:  params.ID,
+		ExpiresIn: interval(&params.KeyTTL),
 	})
 	if err == nil {
 		return params.ID, true, nil
@@ -546,7 +538,7 @@ func (s *Store) claimIdempotencyKey(ctx context.Context, tx DB, params store.Inv
 		return uuid.Nil(), false, fmt.Errorf("claim idempotency key: %w", err)
 	}
 
-	held, err := s.queries.IdempotencyKeyGet(ctx, tx, gen.IdempotencyKeyGetParams{
+	heldBy, err := s.queries.IdempotencyKeyGet(ctx, tx, gen.IdempotencyKeyGetParams{
 		ProjectID: params.ProjectID,
 		Scope:     idempotencyScopeInvoke,
 		Key:       *params.IdempotencyKey,
@@ -555,9 +547,5 @@ func (s *Store) claimIdempotencyKey(ctx context.Context, tx DB, params store.Inv
 		return uuid.Nil(), false, fmt.Errorf("get idempotency key: %w", err)
 	}
 
-	if !bytes.Equal(held.Fingerprint, params.Fingerprint) {
-		return held.TargetID, false, domain.ErrIdempotencyConflict
-	}
-
-	return held.TargetID, false, nil
+	return heldBy, false, nil
 }

@@ -22,10 +22,8 @@ type RunStore interface {
 
 // InvokeTaskParams is a new Run of the Task named by App and Task in a project. Input is
 // nil for a Run with no input; with Delay the Run waits that long before it is ready.
-//
-// With an IdempotencyKey, the key is held for KeyTTL by Fingerprint, the hash of the
-// request. A later call with the same key and fingerprint returns the Run the key made;
-// with another fingerprint it fails with domain.ErrIdempotencyConflict and that Run's ID.
+// With an IdempotencyKey, the key is held for KeyTTL, and a later call with the same key
+// returns the Run the key made.
 type InvokeTaskParams struct {
 	ID             uuid.UUID
 	ProjectID      uuid.UUID
@@ -34,7 +32,6 @@ type InvokeTaskParams struct {
 	Input          []byte
 	Delay          *time.Duration
 	IdempotencyKey *string
-	Fingerprint    []byte
 	KeyTTL         time.Duration
 }
 

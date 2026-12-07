@@ -13,24 +13,22 @@ import (
 )
 
 const idempotencyKeyClaim = `-- name: IdempotencyKeyClaim :one
-INSERT INTO idempotency_keys (project_id, scope, key, fingerprint, target_id, expires_at)
-VALUES ($1::uuid, $2::text, $3::text, $4::bytea, $5::uuid,
-        now() + $6::interval)
+INSERT INTO idempotency_keys (project_id, scope, key, target_id, expires_at)
+VALUES ($1::uuid, $2::text, $3::text, $4::uuid,
+        now() + $5::interval)
 ON CONFLICT (project_id, scope, key) DO UPDATE
-SET fingerprint = EXCLUDED.fingerprint,
-    target_id   = EXCLUDED.target_id,
-    expires_at  = EXCLUDED.expires_at
+SET target_id  = EXCLUDED.target_id,
+    expires_at = EXCLUDED.expires_at
 WHERE idempotency_keys.expires_at < now()
 RETURNING target_id
 `
 
 type IdempotencyKeyClaimParams struct {
-	ProjectID   uuid.UUID
-	Scope       string
-	Key         string
-	Fingerprint []byte
-	TargetID    uuid.UUID
-	ExpiresIn   pgtype.Interval
+	ProjectID uuid.UUID
+	Scope     string
+	Key       string
+	TargetID  uuid.UUID
+	ExpiresIn pgtype.Interval
 }
 
 // A row back: the key is the caller's, new or past its expiry. No row: another request
@@ -41,7 +39,6 @@ func (q *Queries) IdempotencyKeyClaim(ctx context.Context, db DBTX, arg Idempote
 		arg.ProjectID,
 		arg.Scope,
 		arg.Key,
-		arg.Fingerprint,
 		arg.TargetID,
 		arg.ExpiresIn,
 	)
@@ -51,7 +48,7 @@ func (q *Queries) IdempotencyKeyClaim(ctx context.Context, db DBTX, arg Idempote
 }
 
 const idempotencyKeyGet = `-- name: IdempotencyKeyGet :one
-SELECT fingerprint, target_id
+SELECT target_id
 FROM idempotency_keys
 WHERE project_id = $1::uuid
   AND scope = $2::text
@@ -64,14 +61,9 @@ type IdempotencyKeyGetParams struct {
 	Key       string
 }
 
-type IdempotencyKeyGetRow struct {
-	Fingerprint []byte
-	TargetID    uuid.UUID
-}
-
-func (q *Queries) IdempotencyKeyGet(ctx context.Context, db DBTX, arg IdempotencyKeyGetParams) (IdempotencyKeyGetRow, error) {
+func (q *Queries) IdempotencyKeyGet(ctx context.Context, db DBTX, arg IdempotencyKeyGetParams) (uuid.UUID, error) {
 	row := db.QueryRow(ctx, idempotencyKeyGet, arg.ProjectID, arg.Scope, arg.Key)
-	var i IdempotencyKeyGetRow
-	err := row.Scan(&i.Fingerprint, &i.TargetID)
-	return i, err
+	var target_id uuid.UUID
+	err := row.Scan(&target_id)
+	return target_id, err
 }

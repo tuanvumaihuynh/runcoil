@@ -59,7 +59,6 @@ func TestInvokeTask(t *testing.T) {
 	assert.Equal(t, &delay, params.Delay)
 	assert.Equal(t, &key, params.IdempotencyKey)
 	assert.Equal(t, time.Hour, params.KeyTTL)
-	assert.Len(t, params.Fingerprint, 32)
 }
 
 func TestInvokeTaskTakesEmptyValuesAsNone(t *testing.T) {
@@ -76,35 +75,23 @@ func TestInvokeTaskTakesEmptyValuesAsNone(t *testing.T) {
 
 	assert.Nil(t, runStore.invoked[0].Input)
 	assert.Nil(t, runStore.invoked[0].Delay)
-	assert.Equal(t, fingerprint("shop", "charge", nil, nil), runStore.invoked[0].Fingerprint)
 }
 
 func TestInvokeTaskRefused(t *testing.T) {
-	heldBy := uuid.NewV7()
-
 	tests := []struct {
 		name     string
 		input    string
 		storeErr error
-		storeRun uuid.UUID
 		wantCode apperr.Code
-		wantRun  string
 	}{
 		{name: "input that is not JSON", input: `{"orderId":`, wantCode: apperr.CodeInvalidRequest},
 		{name: "input over the limit", input: `"` + strings.Repeat("a", domain.MaxInputBytes) + `"`, wantCode: apperr.CodeInputTooLarge},
 		{name: "an unknown task", storeErr: domain.ErrTaskNotFound, wantCode: apperr.CodeTaskNotFound},
-		{
-			name:     "a key sent with another request",
-			storeErr: domain.ErrIdempotencyConflict,
-			storeRun: heldBy,
-			wantCode: apperr.CodeIdempotencyConflict,
-			wantRun:  heldBy.String(),
-		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			runStore := &fakeInvokeStore{runID: tt.storeRun, err: tt.storeErr}
+			runStore := &fakeInvokeStore{err: tt.storeErr}
 
 			_, err := New(Config{}, runStore).InvokeTask(context.Background(), services.InvokeTaskParams{
 				App:   "shop",
@@ -115,7 +102,6 @@ func TestInvokeTaskRefused(t *testing.T) {
 			var appErr *apperr.Error
 			require.True(t, errors.As(err, &appErr), err)
 			assert.Equal(t, tt.wantCode, appErr.Code)
-			assert.Equal(t, tt.wantRun, appErr.Details["run_id"])
 		})
 	}
 }
@@ -129,24 +115,6 @@ func TestInvokeTaskPassesAnUnexpectedErrorUp(t *testing.T) {
 
 	var appErr *apperr.Error
 	assert.False(t, errors.As(err, &appErr))
-}
-
-func TestFingerprint(t *testing.T) {
-	minute := time.Minute
-	base := fingerprint("shop", "charge", []byte(`{"a":1}`), nil)
-
-	assert.Equal(t, base, fingerprint("shop", "charge", []byte(`{"a":1}`), nil), "the same request")
-
-	for name, other := range map[string][]byte{
-		"another app":      fingerprint("shop2", "charge", []byte(`{"a":1}`), nil),
-		"another task":     fingerprint("shop", "refund", []byte(`{"a":1}`), nil),
-		"another input":    fingerprint("shop", "charge", []byte(`{"a":2}`), nil),
-		"no input":         fingerprint("shop", "charge", nil, nil),
-		"a delay":          fingerprint("shop", "charge", []byte(`{"a":1}`), &minute),
-		"parts that shift": fingerprint("shopc", "harge", []byte(`{"a":1}`), nil),
-	} {
-		assert.NotEqual(t, base, other, name)
-	}
 }
 
 func TestInvokeTaskTakesADelayUnderAMicrosecondAsNone(t *testing.T) {

@@ -80,22 +80,6 @@ func TestToConnectError(t *testing.T) {
 	assert.Equal(t, "a", detail.GetTaskName())
 }
 
-func TestToConnectErrorCarriesTheRunOfAConflict(t *testing.T) {
-	converted, err := toConnectError(apperr.Conflict(apperr.CodeIdempotencyConflict, "key in use").WithDetail("run_id", "r1"))
-	require.NoError(t, err)
-
-	assert.Equal(t, connect.CodeAlreadyExists, converted.Code())
-	require.Len(t, converted.Details(), 1)
-
-	value, err := connectproto.UnmarshalErrorDetail(converted.Details()[0])
-	require.NoError(t, err)
-
-	detail, ok := value.(*runcoilv1.ErrorDetail)
-	require.True(t, ok)
-	assert.Equal(t, runcoilv1.ErrorCode_ERROR_CODE_IDEMPOTENCY_CONFLICT, detail.GetCode())
-	assert.Equal(t, "r1", detail.GetRunId())
-}
-
 func TestToConnectErrorLeavesOutACodeTheProtosLack(t *testing.T) {
 	converted, err := toConnectError(apperr.NotFound(apperr.CodeTaskNotFound, "task not found"))
 	require.NoError(t, err)

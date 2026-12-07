@@ -32,12 +32,11 @@ type Dispatcher struct {
 }
 
 type IdempotencyKey struct {
-	ProjectID   uuid.UUID
-	Scope       string
-	Key         string
-	Fingerprint []byte
-	TargetID    uuid.UUID
-	ExpiresAt   time.Time
+	ProjectID uuid.UUID
+	Scope     string
+	Key       string
+	TargetID  uuid.UUID
+	ExpiresAt time.Time
 }
 
 type Project struct {

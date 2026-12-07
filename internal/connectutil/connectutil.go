@@ -25,7 +25,6 @@ var errorCodes = map[apperr.Code]runcoilv1.ErrorCode{
 	apperr.CodeStaleLease:          runcoilv1.ErrorCode_ERROR_CODE_STALE_LEASE,
 	apperr.CodeOutputTooLarge:      runcoilv1.ErrorCode_ERROR_CODE_OUTPUT_TOO_LARGE,
 	apperr.CodeInputTooLarge:       runcoilv1.ErrorCode_ERROR_CODE_INPUT_TOO_LARGE,
-	apperr.CodeIdempotencyConflict: runcoilv1.ErrorCode_ERROR_CODE_IDEMPOTENCY_CONFLICT,
 }
 
 // errorInterceptor is the one place that translates errors for a Connect client. A
@@ -94,7 +93,6 @@ func toConnectError(e *apperr.Error) (*connect.Error, error) {
 	detail, err := connectproto.NewErrorDetail(&runcoilv1.ErrorDetail{
 		Code:     code,
 		TaskName: e.Details["task_name"],
-		RunId:    e.Details["run_id"],
 	})
 	if err != nil {
 		return nil, fmt.Errorf("new error detail: %w", err)

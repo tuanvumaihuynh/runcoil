@@ -1,15 +1,15 @@
 import { Link } from "@tanstack/react-router";
-import { TriangleAlert } from "lucide-react";
 
 import type { components } from "@/api/schema";
 import { createDataTableColumnHelper } from "@/components/data-table";
 import { RelativeTime } from "@/components/relative-time";
 import { Badge } from "@/components/ui/badge";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { RunStatusTooltip } from "@/features/runs/components/run-status-badge";
-import { runStatusLabels, runStatusVariants } from "@/features/runs/status";
-import { noLiveWorkerSince } from "@/features/tasks/worker-warning";
-import { formatDateTime } from "@/lib/format";
+import { RunStatusTooltip, StatusLabel } from "@/features/runs/components/run-status";
+import { runStatusLabels, runStatusTones } from "@/features/runs/status";
+import { NoWorkerBadge } from "@/features/tasks/components/no-worker-badge";
+import { cronWords } from "@/features/tasks/cron";
+import { formatDateTime, formatTimeAgo } from "@/lib/format";
 
 type TaskSummary = components["schemas"]["TaskSummary"];
 
@@ -21,16 +21,22 @@ export function tasksColumns(projectId: string, now: Date) {
       id: "task",
       header: "Task",
       cell: ({ row }) => (
-        <div className="flex flex-col">
-          <Link
-            to="/projects/$projectId/tasks/$taskId"
-            params={{ projectId, taskId: row.original.id }}
-            className="w-fit font-medium hover:underline"
-          >
-            {row.original.name}
-          </Link>
-          <span className="text-xs text-muted-foreground">{row.original.app}</span>
-        </div>
+        <Link
+          to="/projects/$projectId/tasks/$taskId"
+          params={{ projectId, taskId: row.original.id }}
+          className="font-medium hover:underline"
+        >
+          {row.original.name}
+        </Link>
+      ),
+    }),
+    columnHelper.display({
+      id: "app",
+      header: "App",
+      cell: ({ row }) => (
+        <Badge variant="outline" className="font-mono font-normal">
+          {row.original.app}
+        </Badge>
       ),
     }),
     columnHelper.display({
@@ -43,24 +49,31 @@ export function tasksColumns(projectId: string, now: Date) {
         }
 
         return (
-          <div className="flex flex-col">
-            <span className="font-mono">{schedule.cron}</span>
-            {schedule.pausedAt !== undefined ? (
-              <span className="text-xs text-muted-foreground">Paused</span>
-            ) : (
-              <span className="w-fit text-xs text-muted-foreground">
-                {new Date(schedule.nextTickAt) <= now ? (
-                  <time dateTime={schedule.nextTickAt} title={formatDateTime(schedule.nextTickAt)}>
-                    Due now
-                  </time>
-                ) : (
-                  <>
-                    Next <RelativeTime value={schedule.nextTickAt} now={now} />
-                  </>
-                )}
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span>
+                {cronWords(schedule.cron)}
+                <span className="text-muted-foreground">
+                  {" · "}
+                  {schedule.pausedAt !== undefined ? (
+                    "Paused"
+                  ) : new Date(schedule.nextTickAt) <= now ? (
+                    <time
+                      dateTime={schedule.nextTickAt}
+                      title={formatDateTime(schedule.nextTickAt)}
+                    >
+                      Due now
+                    </time>
+                  ) : (
+                    <RelativeTime value={schedule.nextTickAt} now={now} />
+                  )}
+                </span>
               </span>
-            )}
-          </div>
+            </TooltipTrigger>
+            <TooltipContent style={{ animation: "none" }}>
+              <span className="font-mono">{schedule.cron}</span>
+            </TooltipContent>
+          </Tooltip>
         );
       },
     }),
@@ -74,61 +87,40 @@ export function tasksColumns(projectId: string, now: Date) {
         }
 
         return (
-          <div className="flex flex-col items-start gap-1">
+          <span className="flex items-center gap-2">
             {/* The link is the tab stop, so it opens the status hint. */}
             <RunStatusTooltip status={lastRun.status}>
               <Link
                 to="/projects/$projectId/runs/$runId"
                 params={{ projectId, runId: lastRun.id }}
                 aria-label={`Open the last run of ${row.original.name}: ${runStatusLabels[lastRun.status]}`}
+                className="rounded-sm hover:underline"
               >
-                <Badge variant={runStatusVariants[lastRun.status]}>
+                <StatusLabel tone={runStatusTones[lastRun.status]}>
                   {runStatusLabels[lastRun.status]}
-                </Badge>
+                </StatusLabel>
               </Link>
             </RunStatusTooltip>
             <RelativeTime
               value={lastRun.createdAt}
               now={now}
-              className="text-xs text-muted-foreground"
+              past
+              className="text-muted-foreground"
             />
-          </div>
+          </span>
         );
       },
     }),
     columnHelper.display({
       id: "workers",
-      header: "Workers",
-      cell: ({ row }) => {
-        const since = noLiveWorkerSince(row.original, now);
-        if (since === undefined) {
-          return `${row.original.liveWorkerCount} live`;
-        }
-
-        return (
-          <div className="flex flex-col items-start gap-1">
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Badge variant="outline" tabIndex={0}>
-                  <TriangleAlert />
-                  No live Worker
-                </Badge>
-              </TooltipTrigger>
-              <TooltipContent style={{ animation: "none" }}>
-                Its Runs cannot start until a Worker that serves it connects. A Run with a start
-                deadline fails once the deadline passes.
-              </TooltipContent>
-            </Tooltip>
-            <time
-              dateTime={row.original.lastRegisteredAt}
-              title={formatDateTime(row.original.lastRegisteredAt)}
-              className="text-xs text-muted-foreground"
-            >
-              {since}
-            </time>
-          </div>
-        );
-      },
+      header: () => <div className="text-right">Workers</div>,
+      cell: ({ row }) => (
+        <div className="flex justify-end">
+          {row.original.liveWorkerCount === 0 && (
+            <NoWorkerBadge since={formatTimeAgo(row.original.lastRegisteredAt, now)} />
+          )}
+        </div>
+      ),
     }),
   ];
 }

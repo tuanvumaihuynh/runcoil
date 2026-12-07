@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { noLiveWorkerSince } from "@/features/tasks/worker-warning";
+import { noLiveWorkerSince, noWorkerSummary } from "@/features/tasks/worker-warning";
 
 const now = new Date("2026-11-18T12:00:00Z");
 const relative = new Intl.RelativeTimeFormat(undefined, { numeric: "always" });
@@ -28,5 +28,12 @@ describe("noLiveWorkerSince", () => {
     expect(
       noLiveWorkerSince({ liveWorkerCount: 0, lastRegisteredAt: "2026-11-18T12:00:02Z" }, now),
     ).toBe("Last registered just now");
+  });
+});
+
+describe("noWorkerSummary", () => {
+  it("counts the Tasks", () => {
+    expect(noWorkerSummary(1)).toBe("1 Task has no live Worker");
+    expect(noWorkerSummary(3)).toBe("3 Tasks have no live Worker");
   });
 });

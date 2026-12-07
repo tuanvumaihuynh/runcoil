@@ -3,7 +3,7 @@ import { Link } from "@tanstack/react-router";
 import type { components } from "@/api/schema";
 import { createDataTableColumnHelper } from "@/components/data-table";
 import { RelativeTime } from "@/components/relative-time";
-import { RunStatusBadge } from "@/features/runs/components/run-status-badge";
+import { RunStatusLabel } from "@/features/runs/components/run-status";
 import { runDuration } from "@/features/runs/duration";
 import { formatDuration } from "@/lib/format";
 import { shortId } from "@/lib/short-id";
@@ -18,10 +18,10 @@ export function runsColumns(projectId: string, now: Date, showTask = true) {
       id: "status",
       header: "Status",
       cell: ({ row }) => (
-        <div className="flex flex-col items-start gap-1">
-          <RunStatusBadge status={row.original.status} />
-          {row.original.errorCode !== undefined && (
-            <span className="font-mono text-xs text-muted-foreground">
+        <div className="flex items-center gap-2">
+          <RunStatusLabel status={row.original.status} />
+          {row.original.status === "failed" && row.original.errorCode !== undefined && (
+            <span className="rounded border border-status-failed/30 bg-status-failed-tint px-1.5 py-px font-mono text-xs text-status-failed">
               {row.original.errorCode}
             </span>
           )}
@@ -34,46 +34,59 @@ export function runsColumns(projectId: string, now: Date, showTask = true) {
             id: "task",
             header: "Task",
             cell: ({ row }) => (
-              <div className="flex flex-col">
-                <Link
-                  to="/projects/$projectId/tasks/$taskId"
-                  params={{ projectId, taskId: row.original.task.id }}
-                  className="w-fit font-medium hover:underline"
-                >
-                  {row.original.task.name}
-                </Link>
-                <span className="text-xs text-muted-foreground">{row.original.task.app}</span>
-              </div>
+              <span>
+                <span className="text-muted-foreground">{row.original.task.app} / </span>
+                <span className="font-medium">{row.original.task.name}</span>
+              </span>
             ),
           }),
         ]
       : []),
     columnHelper.display({
-      id: "run",
-      header: "Run",
+      id: "created",
+      header: "Created",
       cell: ({ row }) => (
-        <Link
-          to="/projects/$projectId/runs/$runId"
-          params={{ projectId, runId: row.original.id }}
-          title={row.original.id}
-          className="font-mono text-xs hover:underline"
-        >
-          {shortId(row.original.id)}
-        </Link>
+        <RelativeTime
+          value={row.original.createdAt}
+          now={now}
+          past
+          className="text-muted-foreground"
+        />
       ),
     }),
     columnHelper.display({
-      id: "created",
-      header: "Created",
-      cell: ({ row }) => <RelativeTime value={row.original.createdAt} now={now} />,
-    }),
-    columnHelper.display({
       id: "duration",
-      header: "Duration",
+      header: () => <div className="text-right">Duration</div>,
       cell: ({ row }) => {
         const duration = runDuration(row.original, now);
-        return duration === undefined ? null : formatDuration(duration);
+
+        return (
+          <div className="text-right tabular-nums">
+            {duration === undefined ? (
+              <span className="text-muted-foreground">—</span>
+            ) : (
+              formatDuration(duration)
+            )}
+          </div>
+        );
       },
+    }),
+    columnHelper.display({
+      id: "run",
+      header: () => <div className="text-right">Run</div>,
+      cell: ({ row }) => (
+        <div className="text-right">
+          <Link
+            to="/projects/$projectId/runs/$runId"
+            params={{ projectId, runId: row.original.id }}
+            title={row.original.id}
+            aria-label={`Open Run ${row.original.id}`}
+            className="font-mono text-xs text-muted-foreground hover:text-foreground hover:underline"
+          >
+            {shortId(row.original.id)}
+          </Link>
+        </div>
+      ),
     }),
   ];
 }

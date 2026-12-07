@@ -1,6 +1,6 @@
 import { createColumnHelper, tableFeatures, useTable } from "@tanstack/react-table";
 import type { ColumnDef, RowData } from "@tanstack/react-table";
-import type { ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
 
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -11,6 +11,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { cn } from "@/lib/utils";
 
 export const dataTableFeatures = tableFeatures({});
 
@@ -24,7 +25,16 @@ type DataTableProps<TData extends RowData> = {
   data: TData[];
   loading?: boolean;
   emptyMessage: ReactNode;
+  /** Opens a row from a click or Enter. A link or button inside the row keeps its own click. */
+  onRowClick?: (row: TData) => void;
+  rowClassName?: (row: TData) => string | undefined;
+  /** Replaces the default row height. */
+  compact?: boolean;
 };
+
+function isInteractive(target: EventTarget): boolean {
+  return target instanceof Element && target.closest("a, button, input, select, textarea") !== null;
+}
 
 const skeletonRows = 3;
 
@@ -33,6 +43,9 @@ export function DataTable<TData extends RowData>({
   data,
   loading = false,
   emptyMessage,
+  onRowClick,
+  rowClassName,
+  compact = false,
 }: DataTableProps<TData>) {
   const table = useTable({ features: dataTableFeatures, columns, data });
   const rows = table.getRowModel().rows;
@@ -76,7 +89,23 @@ export function DataTable<TData extends RowData>({
           )}
           {!loading &&
             rows.map((row) => (
-              <TableRow key={row.id} className="h-12">
+              <TableRow
+                key={row.id}
+                className={cn(
+                  compact ? "h-10" : "h-12",
+                  onRowClick && "cursor-pointer",
+                  rowClassName?.(row.original),
+                )}
+                onClick={
+                  onRowClick
+                    ? (event: MouseEvent) => {
+                        if (!isInteractive(event.target)) {
+                          onRowClick(row.original);
+                        }
+                      }
+                    : undefined
+                }
+              >
                 {row.getAllCells().map((cell) => (
                   <TableCell key={cell.id}>
                     <table.FlexRender cell={cell} />

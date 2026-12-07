@@ -31,8 +31,6 @@ const (
 	ErrorCode_ERROR_CODE_STALE_LEASE          ErrorCode = 4
 	ErrorCode_ERROR_CODE_OUTPUT_TOO_LARGE     ErrorCode = 5
 	ErrorCode_ERROR_CODE_INPUT_TOO_LARGE      ErrorCode = 6
-	// Same idempotency key, different request.
-	ErrorCode_ERROR_CODE_IDEMPOTENCY_CONFLICT ErrorCode = 7
 )
 
 // Enum value maps for ErrorCode.
@@ -45,7 +43,6 @@ var (
 		4: "ERROR_CODE_STALE_LEASE",
 		5: "ERROR_CODE_OUTPUT_TOO_LARGE",
 		6: "ERROR_CODE_INPUT_TOO_LARGE",
-		7: "ERROR_CODE_IDEMPOTENCY_CONFLICT",
 	}
 	ErrorCode_value = map[string]int32{
 		"ERROR_CODE_UNSPECIFIED":          0,
@@ -55,7 +52,6 @@ var (
 		"ERROR_CODE_STALE_LEASE":          4,
 		"ERROR_CODE_OUTPUT_TOO_LARGE":     5,
 		"ERROR_CODE_INPUT_TOO_LARGE":      6,
-		"ERROR_CODE_IDEMPOTENCY_CONFLICT": 7,
 	}
 )
 
@@ -87,11 +83,9 @@ func (ErrorCode) EnumDescriptor() ([]byte, []int) {
 }
 
 type ErrorDetail struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Code     ErrorCode              `protobuf:"varint,1,opt,name=code,proto3,enum=runcoil.v1.ErrorCode" json:"code,omitempty"`
-	TaskName string                 `protobuf:"bytes,2,opt,name=task_name,json=taskName,proto3" json:"task_name,omitempty"`
-	// For IDEMPOTENCY_CONFLICT: the Run that holds the key.
-	RunId         string `protobuf:"bytes,3,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Code          ErrorCode              `protobuf:"varint,1,opt,name=code,proto3,enum=runcoil.v1.ErrorCode" json:"code,omitempty"`
+	TaskName      string                 `protobuf:"bytes,2,opt,name=task_name,json=taskName,proto3" json:"task_name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -140,23 +134,15 @@ func (x *ErrorDetail) GetTaskName() string {
 	return ""
 }
 
-func (x *ErrorDetail) GetRunId() string {
-	if x != nil {
-		return x.RunId
-	}
-	return ""
-}
-
 var File_runcoil_v1_error_proto protoreflect.FileDescriptor
 
 const file_runcoil_v1_error_proto_rawDesc = "" +
 	"\n" +
 	"\x16runcoil/v1/error.proto\x12\n" +
-	"runcoil.v1\"l\n" +
+	"runcoil.v1\"U\n" +
 	"\vErrorDetail\x12)\n" +
 	"\x04code\x18\x01 \x01(\x0e2\x15.runcoil.v1.ErrorCodeR\x04code\x12\x1b\n" +
-	"\ttask_name\x18\x02 \x01(\tR\btaskName\x12\x15\n" +
-	"\x06run_id\x18\x03 \x01(\tR\x05runId*\x8e\x02\n" +
+	"\ttask_name\x18\x02 \x01(\tR\btaskName*\xe9\x01\n" +
 	"\tErrorCode\x12\x1a\n" +
 	"\x16ERROR_CODE_UNSPECIFIED\x10\x00\x12\x1e\n" +
 	"\x1aERROR_CODE_INVALID_REQUEST\x10\x01\x12\x1e\n" +
@@ -164,8 +150,7 @@ const file_runcoil_v1_error_proto_rawDesc = "" +
 	"\x1fERROR_CODE_INVALID_REGISTRATION\x10\x03\x12\x1a\n" +
 	"\x16ERROR_CODE_STALE_LEASE\x10\x04\x12\x1f\n" +
 	"\x1bERROR_CODE_OUTPUT_TOO_LARGE\x10\x05\x12\x1e\n" +
-	"\x1aERROR_CODE_INPUT_TOO_LARGE\x10\x06\x12#\n" +
-	"\x1fERROR_CODE_IDEMPOTENCY_CONFLICT\x10\aB\xa3\x01\n" +
+	"\x1aERROR_CODE_INPUT_TOO_LARGE\x10\x06B\xa3\x01\n" +
 	"\x0ecom.runcoil.v1B\n" +
 	"ErrorProtoP\x01Z<github.com/runcoil/runcoil/proto/gen/go/runcoil/v1;runcoilv1\xa2\x02\x03RXX\xaa\x02\n" +
 	"Runcoil.V1\xca\x02\n" +

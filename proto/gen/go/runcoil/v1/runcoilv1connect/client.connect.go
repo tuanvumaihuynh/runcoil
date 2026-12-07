@@ -40,10 +40,10 @@ var (
 
 // ClientServiceClient is a client for the runcoil.v1.ClientService service.
 type ClientServiceClient interface {
-	// Invoke creates a Run of a Task. A resend with the same idempotency_key returns the same
-	// Run; the same key with another request fails with IDEMPOTENCY_CONFLICT and that Run's
-	// ID. An unknown Task is NOT_FOUND, input that is not JSON is INVALID_ARGUMENT, and input
-	// over the server's limit is INPUT_TOO_LARGE.
+	// Invoke creates a Run of a Task. A call with an idempotency_key already used within the
+	// server's idempotency window returns the Run that key made, whatever the rest of the
+	// request. An unknown Task is NOT_FOUND, input that is not JSON is INVALID_ARGUMENT, and
+	// input over the server's limit is INPUT_TOO_LARGE.
 	Invoke(context.Context, *v1.InvokeRequest) (*v1.InvokeResponse, error)
 }
 
@@ -55,10 +55,10 @@ func NewClientServiceClient(client *connect.Client) ClientServiceClient {
 
 // ClientServiceHandler is an implementation of the runcoil.v1.ClientService service.
 type ClientServiceHandler interface {
-	// Invoke creates a Run of a Task. A resend with the same idempotency_key returns the same
-	// Run; the same key with another request fails with IDEMPOTENCY_CONFLICT and that Run's
-	// ID. An unknown Task is NOT_FOUND, input that is not JSON is INVALID_ARGUMENT, and input
-	// over the server's limit is INPUT_TOO_LARGE.
+	// Invoke creates a Run of a Task. A call with an idempotency_key already used within the
+	// server's idempotency window returns the Run that key made, whatever the rest of the
+	// request. An unknown Task is NOT_FOUND, input that is not JSON is INVALID_ARGUMENT, and
+	// input over the server's limit is INPUT_TOO_LARGE.
 	Invoke(context.Context, *v1.InvokeRequest) (*v1.InvokeResponse, error)
 }
 

@@ -16,14 +16,13 @@ export const runStatusLabels: Record<RunStatus, string> = {
   failed: "Failed",
 };
 
-export const runStatusVariants: Record<
-  RunStatus,
-  "outline" | "secondary" | "default" | "destructive"
-> = {
-  queued: "outline",
-  running: "secondary",
-  succeeded: "default",
-  failed: "destructive",
+export type StatusTone = "success" | "failed" | "running" | "queued" | "warning";
+
+export const runStatusTones: Record<RunStatus, StatusTone> = {
+  queued: "queued",
+  running: "running",
+  succeeded: "success",
+  failed: "failed",
 };
 
 export function hasRunEnded(status: RunStatus): boolean {
@@ -40,6 +39,16 @@ export const runStatusHints: Record<RunStatus, string> = {
 };
 
 export type StepStatus = components["schemas"]["Step"]["status"];
+
+export const stepStatusLabels: Record<StepStatus, string> = {
+  succeeded: "Succeeded",
+  failed: "Failed",
+};
+
+export const stepStatusTones: Record<StepStatus, StatusTone> = {
+  succeeded: "success",
+  failed: "failed",
+};
 
 export const stepStatusHints: Record<StepStatus, string> = {
   succeeded: "Finished and saved. A retry of the Run skips this Step and reuses its result.",

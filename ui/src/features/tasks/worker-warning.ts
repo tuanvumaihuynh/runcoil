@@ -12,3 +12,7 @@ export function noLiveWorkerSince(task: TaskWorkers, now: Date): string | undefi
   // The Task can arrive between clock ticks, newer than now, which reads "just now".
   return `Last registered ${formatTimeAgo(task.lastRegisteredAt, now)}`;
 }
+
+export function noWorkerSummary(count: number): string {
+  return count === 1 ? "1 Task has no live Worker" : `${count} Tasks have no live Worker`;
+}

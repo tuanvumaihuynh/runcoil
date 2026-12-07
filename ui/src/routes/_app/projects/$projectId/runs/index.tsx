@@ -6,6 +6,7 @@ import { runStatuses } from "@/features/runs/status";
 
 const runsSearchSchema = z.object({
   status: z.array(z.enum(runStatuses)).optional(),
+  taskId: z.string().optional(),
 });
 
 export const Route = createFileRoute("/_app/projects/$projectId/runs/")({
@@ -16,7 +17,7 @@ export const Route = createFileRoute("/_app/projects/$projectId/runs/")({
 function RunsRoute() {
   const { projectId } = Route.useParams();
   const { project } = Route.useRouteContext();
-  const { status } = Route.useSearch();
+  const { status, taskId } = Route.useSearch();
   const navigate = Route.useNavigate();
 
   return (
@@ -24,7 +25,8 @@ function RunsRoute() {
       projectId={projectId}
       permissions={project.permissions}
       status={status}
-      onStatusChange={(next) => void navigate({ search: { status: next }, replace: true })}
+      taskId={taskId}
+      onFilterChange={(next) => void navigate({ search: next, replace: true })}
     />
   );
 }

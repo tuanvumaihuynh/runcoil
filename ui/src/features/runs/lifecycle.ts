@@ -115,13 +115,13 @@ function endEntry(run: Run): LifecycleEntry {
 }
 
 // No total: a Step can set its own retry limit, and the API returns only the Task's default.
-function tryOf(waiting: RunWaiting): string {
+export function tryOf(waiting: RunWaiting): string {
   return `Try ${waiting.retryCount + 1}`;
 }
 
 // Rounded up to what formatDuration shows, whole seconds or whole minutes past an hour, so a
 // countdown never shows less time than is left.
-function countdown(readyAt: string, now: Date): string {
+export function countdown(readyAt: string, now: Date): string {
   const left = new Date(readyAt).getTime() - now.getTime();
   if (left <= 0) {
     return "is due now";
@@ -133,7 +133,7 @@ function countdown(readyAt: string, now: Date): string {
 }
 
 // Whole seconds once past one, so a live value does not flicker through tenths.
-function elapsed(since: string, now: Date): string {
+export function elapsed(since: string, now: Date): string {
   const ms = now.getTime() - new Date(since).getTime();
 
   return formatDuration(ms < 1000 ? ms : Math.floor(ms / 1000) * 1000);

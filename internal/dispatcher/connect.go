@@ -27,9 +27,7 @@ func (s *Service) newHTTPServer() *http.Server {
 		validate.NewServerInterceptor(),
 	)
 	runcoilv1connect.RegisterWorkerServiceHandler(server, workerHandler{s: s})
-	if s.clientHandler != nil {
-		runcoilv1connect.RegisterClientServiceHandler(server, s.clientHandler)
-	}
+	runcoilv1connect.RegisterClientServiceHandler(server, clientHandler{s: s})
 
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, server, connecthttp.WithReadMaxBytes(readMaxBytes))

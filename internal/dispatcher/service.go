@@ -14,8 +14,8 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/runcoil/runcoil/internal/domain"
+	"github.com/runcoil/runcoil/internal/services"
 	"github.com/runcoil/runcoil/internal/store"
-	"github.com/runcoil/runcoil/proto/gen/go/runcoil/v1/runcoilv1connect"
 )
 
 // shutdownTimeout bounds how long a stop waits for the open calls to return and the last
@@ -124,7 +124,8 @@ type Service struct {
 	runStore    store.RunStore
 	apiKeyStore store.APIKeyStore
 
-	clientHandler runcoilv1connect.ClientServiceHandler
+	apiKeyService services.APIKeyService
+	runService    services.RunService
 
 	// id is this dispatcher's. Each stream it holds carries it, and a claim checks it,
 	// so only the dispatcher holding a worker's stream claims Runs for that worker.
@@ -144,15 +145,15 @@ type Service struct {
 	stopOnce sync.Once
 }
 
-// New creates the dispatcher. It serves and claims nothing until Run. It serves
-// clientHandler beside the worker protocol, when it is not nil.
+// New creates the dispatcher. It serves and claims nothing until Run.
 func New(
 	cfg Config,
 	logger *slog.Logger,
 	workerStore store.WorkerStore,
 	runStore store.RunStore,
 	apiKeyStore store.APIKeyStore,
-	clientHandler runcoilv1connect.ClientServiceHandler,
+	apiKeyService services.APIKeyService,
+	runService services.RunService,
 ) *Service {
 	return &Service{
 		cfg:           cfg,
@@ -160,7 +161,8 @@ func New(
 		workerStore:   workerStore,
 		runStore:      runStore,
 		apiKeyStore:   apiKeyStore,
-		clientHandler: clientHandler,
+		apiKeyService: apiKeyService,
+		runService:    runService,
 		id:            uuid.NewV7(),
 		streams:       make(map[uuid.UUID]*stream),
 		beats:         make(map[uuid.UUID]time.Time),

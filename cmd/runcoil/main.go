@@ -92,7 +92,8 @@ func run() error {
 		store,
 		store,
 		store,
-		api.NewClientHandler(apiKeyService, runService),
+		apiKeyService,
+		runService,
 	)
 
 	cfg.Scheduler.WorkerTTL = cfg.Dispatcher.WorkerTTL

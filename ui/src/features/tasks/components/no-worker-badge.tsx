@@ -21,7 +21,7 @@ export function NoWorkerBadge({ since }: { since: string }) {
     <Tooltip>
       <TooltipTrigger asChild>
         <span>
-          <WarningBadge>No live Worker · {since}</WarningBadge>
+          <WarningBadge>No live Worker · registered {since}</WarningBadge>
         </span>
       </TooltipTrigger>
       <TooltipContent className="max-w-72" style={{ animation: "none" }}>

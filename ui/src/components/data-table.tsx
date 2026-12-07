@@ -1,6 +1,6 @@
 import { createColumnHelper, tableFeatures, useTable } from "@tanstack/react-table";
 import type { ColumnDef, RowData } from "@tanstack/react-table";
-import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
 
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -93,24 +93,13 @@ export function DataTable<TData extends RowData>({
                 key={row.id}
                 className={cn(
                   compact ? "h-10" : "h-12",
-                  onRowClick &&
-                    "cursor-pointer focus-visible:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none focus-visible:ring-inset",
+                  onRowClick && "cursor-pointer",
                   rowClassName?.(row.original),
                 )}
-                tabIndex={onRowClick ? 0 : undefined}
                 onClick={
                   onRowClick
                     ? (event: MouseEvent) => {
                         if (!isInteractive(event.target)) {
-                          onRowClick(row.original);
-                        }
-                      }
-                    : undefined
-                }
-                onKeyDown={
-                  onRowClick
-                    ? (event: KeyboardEvent) => {
-                        if (event.key === "Enter" && event.target === event.currentTarget) {
                           onRowClick(row.original);
                         }
                       }

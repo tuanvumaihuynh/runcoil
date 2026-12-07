@@ -41,7 +41,17 @@ export function PageHeader({
         )}
         {meta}
       </div>
-      {actions && <div className="flex h-8 shrink-0 flex-wrap items-center gap-2">{actions}</div>}
+      {actions && (
+        <div
+          className={
+            describeInTooltip
+              ? "flex min-h-8 shrink-0 flex-wrap items-center gap-2"
+              : "flex shrink-0 flex-wrap gap-2"
+          }
+        >
+          {actions}
+        </div>
+      )}
     </div>
   );
 }

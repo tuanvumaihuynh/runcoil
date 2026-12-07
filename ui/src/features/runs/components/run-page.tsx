@@ -26,6 +26,7 @@ import { hasRunEnded } from "@/features/runs/status";
 import { useNow } from "@/hooks/use-now";
 import { ApiError } from "@/lib/api-errors";
 import { formatDateTime, formatDuration } from "@/lib/format";
+import { cn } from "@/lib/utils";
 
 type RunPageProps = {
   projectId: string;
@@ -113,11 +114,20 @@ export function RunPage({ projectId, runId }: RunPageProps) {
                 <MetaItem label="Duration">{formatDuration(duration)}</MetaItem>
               )}
               {run.endedAt === undefined ? (
-                state !== undefined && <span className="font-medium">{state}</span>
+                state !== undefined && (
+                  <span
+                    className={cn(
+                      "font-medium",
+                      run.waiting !== undefined && "text-status-warning",
+                    )}
+                  >
+                    {state}
+                  </span>
+                )
               ) : (
                 <MetaItem label="Ended">{formatDateTime(run.endedAt)}</MetaItem>
               )}
-              <MetaItem label="Steps">{stepsSummary(run.steps)}</MetaItem>
+              {run.steps.length > 0 && <MetaItem label="Steps">{stepsSummary(run.steps)}</MetaItem>}
             </p>
           }
         />

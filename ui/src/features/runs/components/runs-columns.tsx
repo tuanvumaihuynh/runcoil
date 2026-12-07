@@ -1,3 +1,5 @@
+import { Link } from "@tanstack/react-router";
+
 import type { components } from "@/api/schema";
 import { createDataTableColumnHelper } from "@/components/data-table";
 import { RelativeTime } from "@/components/relative-time";
@@ -10,7 +12,7 @@ type RunSummary = components["schemas"]["RunSummary"];
 
 const columnHelper = createDataTableColumnHelper<RunSummary>();
 
-export function runsColumns(now: Date, showTask = true) {
+export function runsColumns(projectId: string, now: Date, showTask = true) {
   return [
     columnHelper.display({
       id: "status",
@@ -73,8 +75,16 @@ export function runsColumns(now: Date, showTask = true) {
       id: "run",
       header: () => <div className="text-right">Run</div>,
       cell: ({ row }) => (
-        <div title={row.original.id} className="text-right font-mono text-xs text-muted-foreground">
-          {shortId(row.original.id)}
+        <div className="text-right">
+          <Link
+            to="/projects/$projectId/runs/$runId"
+            params={{ projectId, runId: row.original.id }}
+            title={row.original.id}
+            aria-label={`Open Run ${row.original.id}`}
+            className="font-mono text-xs text-muted-foreground hover:text-foreground hover:underline"
+          >
+            {shortId(row.original.id)}
+          </Link>
         </div>
       ),
     }),

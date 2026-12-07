@@ -11,7 +11,7 @@ import { RunStatusFilter } from "@/features/runs/components/run-status-filter";
 import { RunsTable } from "@/features/runs/components/runs-table";
 import { useRuns } from "@/features/runs/queries";
 import type { RunStatus } from "@/features/runs/status";
-import { useTasks } from "@/features/tasks/queries";
+import { useTask, useTasks } from "@/features/tasks/queries";
 import type { Permission } from "@/lib/permissions";
 
 const allTasks = "all";
@@ -70,6 +70,9 @@ export function RunsPage({
                     {task.app} / {task.name}
                   </SelectItem>
                 ))}
+                {taskId !== undefined && !taskRows.some((task) => task.id === taskId) && (
+                  <UnlistedTaskItem projectId={projectId} taskId={taskId} />
+                )}
               </SelectContent>
             </Select>
           </div>
@@ -77,5 +80,16 @@ export function RunsPage({
         </>
       )}
     </div>
+  );
+}
+
+// The chosen Task can be past the loaded pages of the Task list, so it is named from its own query.
+function UnlistedTaskItem({ projectId, taskId }: { projectId: string; taskId: string }) {
+  const { data: task } = useTask(projectId, taskId);
+
+  return (
+    <SelectItem value={taskId}>
+      {task === undefined ? taskId : `${task.app} / ${task.name}`}
+    </SelectItem>
   );
 }

@@ -20,7 +20,15 @@ export function tasksColumns(projectId: string, now: Date) {
     columnHelper.display({
       id: "task",
       header: "Task",
-      cell: ({ row }) => <span className="font-medium">{row.original.name}</span>,
+      cell: ({ row }) => (
+        <Link
+          to="/projects/$projectId/tasks/$taskId"
+          params={{ projectId, taskId: row.original.id }}
+          className="font-medium hover:underline"
+        >
+          {row.original.name}
+        </Link>
+      ),
     }),
     columnHelper.display({
       id: "app",

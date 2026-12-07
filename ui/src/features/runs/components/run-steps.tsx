@@ -1,5 +1,3 @@
-import type { KeyboardEvent } from "react";
-
 import type { components } from "@/api/schema";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -120,22 +118,12 @@ function StepRow({ step, index, selected, left, offset, onSelect }: StepRowProps
   const failed = step.status === "failed";
   const tone = stepStatusTones[step.status];
 
-  function onKeyDown(event: KeyboardEvent) {
-    if (event.key === "Enter" || event.key === " ") {
-      event.preventDefault();
-      onSelect(step.id);
-    }
-  }
-
   return (
     <TableRow
-      tabIndex={0}
-      aria-selected={selected}
       data-state={selected ? "selected" : undefined}
       onClick={() => onSelect(step.id)}
-      onKeyDown={onKeyDown}
       className={cn(
-        "cursor-pointer focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none focus-visible:ring-inset",
+        "cursor-pointer",
         failed &&
           "bg-status-failed-tint hover:bg-status-failed-tint data-[state=selected]:bg-status-failed-tint",
         selected && (failed ? accent.failed : accent.selected),
@@ -146,7 +134,20 @@ function StepRow({ step, index, selected, left, offset, onSelect }: StepRowProps
         <div className="flex flex-col gap-1">
           <span className="flex items-center gap-2">
             <StatusDot tone={tone} />
-            <span className={cn("font-mono text-[13px]", statusTextClass(tone))}>{step.id}</span>
+            <button
+              type="button"
+              aria-pressed={selected}
+              onClick={(event) => {
+                event.stopPropagation();
+                onSelect(step.id);
+              }}
+              className={cn(
+                "rounded-sm font-mono text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+                statusTextClass(tone),
+              )}
+            >
+              {step.id}
+            </button>
           </span>
           {(failed || step.tryCount > 1) && (
             <span className="flex items-center gap-1.5 pl-4 text-xs text-muted-foreground">

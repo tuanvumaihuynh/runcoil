@@ -25,7 +25,7 @@ export function RunsTable({ projectId, filter, showTask = true, emptyMessage }: 
   const now = useNow();
   const navigate = useNavigate();
   const rows = useMemo(() => runs.data?.pages.flatMap((page) => page.runs) ?? [], [runs.data]);
-  const columns = useMemo(() => runsColumns(now, showTask), [now, showTask]);
+  const columns = useMemo(() => runsColumns(projectId, now, showTask), [projectId, now, showTask]);
   const filtered = (filter.status?.length ?? 0) > 0 || filter.taskId !== undefined;
 
   return (
@@ -46,7 +46,9 @@ export function RunsTable({ projectId, filter, showTask = true, emptyMessage }: 
           loading={runs.isPending}
           compact
           rowClassName={(run: RunSummary) =>
-            run.status === "failed" ? "bg-status-failed-tint" : undefined
+            run.status === "failed"
+              ? "bg-status-failed-tint hover:bg-status-failed-tint"
+              : undefined
           }
           onRowClick={(run: RunSummary) =>
             void navigate({

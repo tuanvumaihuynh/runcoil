@@ -20,7 +20,7 @@ var _ store.WorkerStore = (*Store)(nil)
 func (s *Store) Register(ctx context.Context, keyHash []byte, session domain.WorkerSession) (domain.Worker, error) {
 	var worker domain.Worker
 	err := s.db.WithTx(ctx, func(tx DB) error {
-		key, err := s.queries.ApiKeyGetForRegister(ctx, tx, keyHash)
+		key, err := s.queries.ApiKeyGetLiveByHash(ctx, tx, keyHash)
 		if isNoRowsError(err) {
 			return domain.ErrAPIKeyNotFound
 		}

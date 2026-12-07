@@ -31,6 +31,14 @@ type Dispatcher struct {
 	StoppedAt   *time.Time
 }
 
+type IdempotencyKey struct {
+	ProjectID uuid.UUID
+	Scope     string
+	Key       string
+	TargetID  uuid.UUID
+	ExpiresAt time.Time
+}
+
 type Project struct {
 	ID        uuid.UUID
 	Name      string
@@ -56,6 +64,7 @@ type Run struct {
 	ErrorMessage *string
 	StartedAt    *time.Time
 	EndedAt      *time.Time
+	Source       string
 }
 
 type RunDelayed struct {

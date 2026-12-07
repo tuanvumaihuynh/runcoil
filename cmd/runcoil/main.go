@@ -92,9 +92,9 @@ func run() error {
 	accountService := account.New(cfg.Account, store, store, store)
 	userService := user.New(store)
 	projectService := project.New(store, store)
-	apiKeyService := apikey.New(store)
+	apiKeyService := apikey.New(logger, store)
 	workerService := worker.New(store)
-	runService := runservice.New(store)
+	runService := runservice.New(cfg.Run, store)
 	taskService := task.New(store)
 
 	apiService, err := api.New(

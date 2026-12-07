@@ -12,6 +12,7 @@ type APIKeyService interface {
 	ListAPIKeys(ctx context.Context, projectID uuid.UUID) ([]domain.APIKey, error)
 	CreateAPIKey(ctx context.Context, params CreateAPIKeyParams) (CreateAPIKeyResult, error)
 	RevokeAPIKey(ctx context.Context, params RevokeAPIKeyParams) error
+	AuthenticateAPIKey(ctx context.Context, key string) (uuid.UUID, error)
 }
 
 // CreateAPIKeyParams is a new API key of a project, made by a user.

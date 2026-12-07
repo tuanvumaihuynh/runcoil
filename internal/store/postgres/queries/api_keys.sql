@@ -1,4 +1,4 @@
--- name: ApiKeyGetForRegister :one
+-- name: ApiKeyGetLiveByHash :one
 SELECT id, project_id
 FROM api_keys
 WHERE key_hash = @key_hash::bytea

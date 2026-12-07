@@ -10,6 +10,7 @@ import (
 	"github.com/runcoil/runcoil/internal/log"
 	"github.com/runcoil/runcoil/internal/scheduler"
 	"github.com/runcoil/runcoil/internal/services/account"
+	runservice "github.com/runcoil/runcoil/internal/services/run"
 	"github.com/runcoil/runcoil/internal/services/seed"
 	"github.com/runcoil/runcoil/internal/store/postgres"
 )
@@ -24,6 +25,7 @@ type Config struct {
 	Scheduler   scheduler.Config
 	Seed        seed.Config
 	Account     account.Config
+	Run         runservice.Config
 }
 
 // RegisterFlags registers the flags of every section.
@@ -36,6 +38,7 @@ func (c *Config) RegisterFlags(fs *pflag.FlagSet) {
 	c.Scheduler.RegisterFlags(fs)
 	c.Seed.RegisterFlags(fs)
 	c.Account.RegisterFlags(fs)
+	c.Run.RegisterFlags(fs)
 }
 
 // Validate checks every section of the configuration.
@@ -66,6 +69,10 @@ func (c *Config) Validate() error {
 
 	if err := c.Account.Validate(); err != nil {
 		return fmt.Errorf("account: %w", err)
+	}
+
+	if err := c.Run.Validate(); err != nil {
+		return fmt.Errorf("idempotency: %w", err)
 	}
 
 	return nil

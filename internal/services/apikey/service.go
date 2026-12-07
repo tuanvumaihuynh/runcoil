@@ -6,8 +6,11 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math/big"
 	"strings"
+	"sync"
+	"time"
 	"uuid"
 
 	"github.com/runcoil/runcoil/internal/apperr"
@@ -22,23 +25,31 @@ const (
 	// keyDigits is how many base62 digits 256 bits need: 62^43 > 2^256.
 	keyDigits = 43
 	hintChars = 4
+
+	// touchInterval is how often a key used by Invoke records its last use, at most.
+	touchInterval = time.Minute
 )
 
 // The errors the service returns to clients.
 var (
 	ErrAPIKeyNotFound = apperr.NotFound(apperr.CodeNotFound, "api key not found")
+	ErrInvalidAPIKey  = apperr.Unauthenticated(apperr.CodeUnauthenticated, "invalid api key")
 )
 
 var _ services.APIKeyService = (*Service)(nil)
 
 // Service manages the API keys of the projects.
 type Service struct {
+	logger      *slog.Logger
 	apiKeyStore store.APIKeyStore
+
+	mu        sync.Mutex
+	touchedAt map[uuid.UUID]time.Time
 }
 
 // New creates the API key service.
-func New(apiKeyStore store.APIKeyStore) *Service {
-	return &Service{apiKeyStore: apiKeyStore}
+func New(logger *slog.Logger, apiKeyStore store.APIKeyStore) *Service {
+	return &Service{logger: logger, apiKeyStore: apiKeyStore, touchedAt: make(map[uuid.UUID]time.Time)}
 }
 
 // ListAPIKeys returns the API keys of the project, revoked ones included, newest first.
@@ -88,6 +99,51 @@ func (s *Service) RevokeAPIKey(ctx context.Context, params services.RevokeAPIKey
 	}
 
 	return nil
+}
+
+// AuthenticateAPIKey returns the project of a key that is not revoked. It records the
+// key's use at most once a minute, so a busy client does not write on every call; a
+// failed record is logged and does not refuse the call.
+func (s *Service) AuthenticateAPIKey(ctx context.Context, key string) (uuid.UUID, error) {
+	hash := sha256.Sum256([]byte(key))
+	apiKey, err := s.apiKeyStore.GetLiveAPIKeyByHash(ctx, hash[:])
+	if err != nil {
+		if errors.Is(err, domain.ErrAPIKeyNotFound) {
+			return uuid.Nil(), ErrInvalidAPIKey
+		}
+
+		return uuid.Nil(), fmt.Errorf("get api key: %w", err)
+	}
+
+	now := time.Now()
+	if !s.touchDue(apiKey.ID, now) {
+		return apiKey.ProjectID, nil
+	}
+
+	if err := s.apiKeyStore.TouchAPIKeys(ctx, []uuid.UUID{apiKey.ID}, []time.Time{now}); err != nil {
+		s.logger.WarnContext(ctx, "record api key use failed",
+			slog.String("api_key_id", apiKey.ID.String()),
+			slog.Any("error", err),
+		)
+
+		return apiKey.ProjectID, nil
+	}
+
+	s.mu.Lock()
+	s.touchedAt[apiKey.ID] = now
+	s.mu.Unlock()
+
+	return apiKey.ProjectID, nil
+}
+
+// touchDue reports whether the key's use was last recorded more than touchInterval ago.
+func (s *Service) touchDue(id uuid.UUID, now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	last, ok := s.touchedAt[id]
+
+	return !ok || now.Sub(last) >= touchInterval
 }
 
 // newKey makes a key: the prefix and 256 random bits in base62, padded to a fixed length.

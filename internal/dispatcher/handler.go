@@ -11,6 +11,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/runcoil/runcoil/internal/apperr"
+	"github.com/runcoil/runcoil/internal/connectutil"
 	"github.com/runcoil/runcoil/internal/domain"
 	runcoilv1 "github.com/runcoil/runcoil/proto/gen/go/runcoil/v1"
 	"github.com/runcoil/runcoil/proto/gen/go/runcoil/v1/runcoilv1connect"
@@ -27,7 +28,7 @@ type workerHandler struct {
 
 // Register takes the API key as its bearer token.
 func (h workerHandler) Register(ctx context.Context, req *runcoilv1.RegisterRequest) (*runcoilv1.RegisterResponse, error) {
-	apiKey, err := bearerToken(ctx)
+	apiKey, err := connectutil.BearerToken(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("read api key: %w", err)
 	}
@@ -153,7 +154,7 @@ func (h workerHandler) Deregister(ctx context.Context, req *runcoilv1.Deregister
 // authenticate returns the session of the request. Every call but Register takes the
 // session token as its bearer token.
 func (h workerHandler) authenticate(ctx context.Context) (domain.Worker, error) {
-	token, err := bearerToken(ctx)
+	token, err := connectutil.BearerToken(ctx)
 	if err != nil {
 		return domain.Worker{}, fmt.Errorf("read session token: %w", err)
 	}

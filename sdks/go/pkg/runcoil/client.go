@@ -10,6 +10,8 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
+
+	"github.com/runcoil/runcoil/proto/gen/go/runcoil/v1/runcoilv1connect"
 )
 
 // The environment variables NewClient reads when no option sets the value.
@@ -24,6 +26,7 @@ type Client struct {
 	logger    *slog.Logger
 	apiKey    string
 	transport connect.Transport
+	invoker   runcoilv1connect.ClientServiceClient
 }
 
 // ClientOption configures a Client in NewClient.
@@ -40,7 +43,7 @@ type clientCfg struct {
 // NewClient validates the options and returns a Client. The URL and the API key come
 // from RUNCOIL_URL and RUNCOIL_API_KEY unless URL and APIKey set them. There is no
 // default URL, so a key is never sent to a host the caller did not name. NewClient does
-// not contact the server; the first call happens in Worker.Start.
+// not contact the server; the first call happens in Worker.Start or Invoke.
 func NewClient(opts ...ClientOption) (*Client, error) {
 	cfg := clientCfg{
 		url:    os.Getenv(envURL),
@@ -59,7 +62,12 @@ func NewClient(opts ...ClientOption) (*Client, error) {
 	// copy of the server's limits.
 	transport := connecthttp.NewTransport(httpClient(cfg.url), cfg.url, connecthttp.WithReadMaxBytes(0))
 
-	return &Client{logger: cfg.logger, apiKey: cfg.apiKey, transport: transport}, nil
+	return &Client{
+		logger:    cfg.logger,
+		apiKey:    cfg.apiKey,
+		transport: transport,
+		invoker:   newInvoker(transport, cfg.apiKey),
+	}, nil
 }
 
 // validate checks the URL and the API key. Its errors do not name the function;
@@ -89,7 +97,7 @@ func (cfg *clientCfg) validate() error {
 	return nil
 }
 
-// httpClient speaks HTTP/2 only, as the worker protocol does: without TLS for an http URL,
+// httpClient speaks HTTP/2 only, as the server's Connect port does: without TLS for an http URL,
 // and over TLS for an https one. It has no overall timeout, because a Listen stream is
 // open for as long as the worker runs.
 func httpClient(rawURL string) *http.Client {
@@ -103,14 +111,15 @@ func httpClient(rawURL string) *http.Client {
 	return &http.Client{Transport: &http.Transport{Protocols: protocols}}
 }
 
-// URL sets the address of the server's worker protocol, such as http://localhost:7070.
+// URL sets the address of the server's Connect port, which serves workers and Invoke,
+// such as http://localhost:7070.
 // It must use the http or https scheme. It replaces RUNCOIL_URL.
 func URL(u string) ClientOption {
 	return func(cfg *clientCfg) { cfg.url = u }
 }
 
-// APIKey sets the project's API key, which the worker sends to register. It replaces
-// RUNCOIL_API_KEY.
+// APIKey sets the project's API key, which a worker sends to register and Invoke sends on
+// every call. It replaces RUNCOIL_API_KEY.
 func APIKey(key string) ClientOption {
 	return func(cfg *clientCfg) { cfg.apiKey = key }
 }

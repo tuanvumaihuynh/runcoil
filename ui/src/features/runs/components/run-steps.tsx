@@ -150,7 +150,7 @@ function StepRow({ step, index, selected, left, offset, onSelect }: StepRowProps
           </span>
           {(failed || step.tryCount > 1) && (
             <span className="flex items-center gap-1.5 pl-4 text-xs text-muted-foreground">
-              <TriesChip step={step} />
+              {step.tryCount > 1 && <TriesChip step={step} />}
               {failed && <span>Failed</span>}
             </span>
           )}

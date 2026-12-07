@@ -1,21 +1,29 @@
 import { TriangleAlert } from "lucide-react";
+import { useState } from "react";
+import type { ReactNode } from "react";
 
 import type { components } from "@/api/schema";
+import { Fact, FactGrid } from "@/components/fact";
+import { IdChip } from "@/components/id-chip";
 import { NotFound } from "@/components/not-found";
-import { Section } from "@/components/page-section";
 import { PageHeader } from "@/components/page-header";
-import { SettingsRow } from "@/components/settings-row";
 import { RelativeTime } from "@/components/relative-time";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { RunStatusFilter } from "@/features/runs/components/run-status-filter";
+import { StatusLabel } from "@/features/runs/components/run-status";
 import { RunsTable } from "@/features/runs/components/runs-table";
-import { TaskWorkersTable } from "@/features/tasks/components/task-workers-table";
+import type { RunStatus } from "@/features/runs/status";
+import { cronWords } from "@/features/tasks/cron";
+import { delaysText, maxAttemptsText, retrySummary } from "@/features/tasks/retry-text";
 import { useTask } from "@/features/tasks/queries";
 import { noLiveWorkerSince } from "@/features/tasks/worker-warning";
 import { useNow } from "@/hooks/use-now";
 import { ApiError } from "@/lib/api-errors";
-import { formatDateTime } from "@/lib/format";
+import { formatDateTime, formatTimeAgo } from "@/lib/format";
+import { shortId } from "@/lib/short-id";
 
 type TaskSchedule = components["schemas"]["TaskSchedule"];
 
@@ -25,30 +33,9 @@ type TaskPageProps = {
 };
 
 const overlapLabels: Record<TaskSchedule["overlap"], string> = {
-  skip: "Skip a tick while a run is in progress",
-  allow: "Start a run on every tick",
+  skip: "Skip if running",
+  allow: "Start on every tick",
 };
-
-function ScheduleRows({ schedule }: { schedule: TaskSchedule }) {
-  const paused = schedule.pausedAt !== undefined;
-
-  return (
-    <div className="flex flex-col">
-      <SettingsRow label="Cron" description="Read in UTC.">
-        <span className="font-mono">{schedule.cron}</span>
-      </SettingsRow>
-      <SettingsRow label="Next run">
-        {paused ? "Paused" : formatDateTime(schedule.nextTickAt)}
-      </SettingsRow>
-      <SettingsRow label="Overlap">{overlapLabels[schedule.overlap]}</SettingsRow>
-      <SettingsRow label="State">
-        {schedule.pausedAt === undefined
-          ? "Active"
-          : `Paused since ${formatDateTime(schedule.pausedAt)}`}
-      </SettingsRow>
-    </div>
-  );
-}
 
 function RunsEmpty({ schedule, now }: { schedule: TaskSchedule | undefined; now: Date }) {
   const definition = "A Run is one execution of this Task.";
@@ -78,10 +65,112 @@ function RunsEmpty({ schedule, now }: { schedule: TaskSchedule | undefined; now:
   );
 }
 
+function nextRun(schedule: TaskSchedule, now: Date): ReactNode {
+  if (schedule.pausedAt !== undefined) {
+    return "Paused";
+  }
+
+  if (new Date(schedule.nextTickAt) <= now) {
+    return "Due now";
+  }
+
+  return (
+    <>
+      Next run{" "}
+      <RelativeTime value={schedule.nextTickAt} now={now} className="font-medium text-foreground" />
+    </>
+  );
+}
+
+function ScheduleCard({ schedule, now }: { schedule: TaskSchedule | undefined; now: Date }) {
+  const paused = schedule?.pausedAt !== undefined;
+
+  return (
+    <Card size="sm">
+      <CardHeader>
+        <CardTitle className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+          Schedule
+        </CardTitle>
+        {schedule !== undefined && (
+          <CardAction>
+            <StatusLabel tone={paused ? "warning" : "success"} className="text-sm">
+              {paused ? "Paused" : "Active"}
+            </StatusLabel>
+          </CardAction>
+        )}
+      </CardHeader>
+      <CardContent>
+        {schedule === undefined ? (
+          <p className="text-muted-foreground">This Task has no schedule.</p>
+        ) : (
+          <>
+            <div className="flex flex-col gap-0.5">
+              <p className="text-base font-medium">{cronWords(schedule.cron)}</p>
+              <p className="text-muted-foreground">
+                Next tick {formatDateTime(schedule.nextTickAt)}
+                {!paused && (
+                  <>
+                    {" ("}
+                    <RelativeTime value={schedule.nextTickAt} now={now} />
+                    {")"}
+                  </>
+                )}
+              </p>
+            </div>
+            <FactGrid columns={2}>
+              <Fact label="Cron (UTC)">
+                <span className="font-mono">{schedule.cron}</span>
+              </Fact>
+              <Fact label="Overlap">{overlapLabels[schedule.overlap]}</Fact>
+            </FactGrid>
+          </>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+type TaskWorker = components["schemas"]["Task"]["workers"][number];
+
+function WorkersCard({ workers, now }: { workers: TaskWorker[]; now: Date }) {
+  return (
+    <Card size="sm">
+      <CardHeader>
+        <CardTitle className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+          Live Workers
+        </CardTitle>
+        <CardAction className="text-sm text-muted-foreground">{workers.length} live</CardAction>
+      </CardHeader>
+      <CardContent>
+        {workers.length === 0 ? (
+          <p className="text-muted-foreground">No live Worker serves this Task.</p>
+        ) : (
+          <ul className="flex flex-col gap-2">
+            {workers.map((worker) => (
+              <li key={worker.id} className="flex items-center justify-between gap-3">
+                <StatusLabel tone="success">
+                  <span title={worker.id} className="font-mono text-xs">
+                    {shortId(worker.id)}
+                  </span>
+                </StatusLabel>
+                <span className="text-xs text-muted-foreground">
+                  {worker.slots} {worker.slots === 1 ? "slot" : "slots"} · heartbeat{" "}
+                  {formatTimeAgo(worker.heartbeatAt, now)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
 export function TaskPage({ projectId, taskId }: TaskPageProps) {
   const query = useTask(projectId, taskId);
   const { data: task } = query;
   const now = useNow();
+  const [status, setStatus] = useState<RunStatus[]>();
 
   if (query.isError && task === undefined) {
     if (query.error instanceof ApiError && query.error.status === 404) {
@@ -109,17 +198,41 @@ export function TaskPage({ projectId, taskId }: TaskPageProps) {
     );
   }
 
-  const { retry } = task;
+  const { schedule } = task;
   const noWorkerSince = noLiveWorkerSince(
     { liveWorkerCount: task.workers.length, lastRegisteredAt: task.lastRegisteredAt },
     now,
   );
 
   return (
-    <div className="flex w-full flex-col gap-6">
+    <div className="flex w-full flex-col gap-4">
       <PageHeader
-        title={task.name}
+        title={
+          <>
+            <span className="text-muted-foreground">{task.app} / </span>
+            {task.name}
+          </>
+        }
         description="Check this Task's schedule, the Workers that serve it, and its Runs."
+        describeInTooltip
+        trailing={<IdChip id={task.id} />}
+        meta={
+          <p className="mt-1 flex flex-wrap items-center gap-x-5 gap-y-1 text-sm text-muted-foreground">
+            {schedule !== undefined && (
+              <span className="flex items-center gap-2">
+                {cronWords(schedule.cron)}
+                <span className="rounded bg-muted px-1.5 py-px font-mono text-xs">
+                  {schedule.cron}
+                </span>
+              </span>
+            )}
+            {schedule !== undefined && <span>{nextRun(schedule, now)}</span>}
+            <span>
+              Defaults{" "}
+              <span className="font-medium text-foreground">{retrySummary(task.retry)}</span>
+            </span>
+          </p>
+        }
       />
 
       {noWorkerSince !== undefined && (
@@ -133,45 +246,45 @@ export function TaskPage({ projectId, taskId }: TaskPageProps) {
         </Alert>
       )}
 
-      <div className="flex flex-col">
-        <SettingsRow label="App">{task.app}</SettingsRow>
-        <SettingsRow label="Task ID">
-          <span className="font-mono break-all">{task.id}</span>
-        </SettingsRow>
-        <SettingsRow label="First registered">{formatDateTime(task.createdAt)}</SettingsRow>
-        <SettingsRow label="Last registered">{formatDateTime(task.lastRegisteredAt)}</SettingsRow>
-      </div>
+      <div className="grid gap-6 border-t pt-4 lg:grid-cols-[13fr_7fr]">
+        <section className="flex min-w-0 flex-col gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+              Runs
+            </h2>
+            <RunStatusFilter value={status} onChange={setStatus} />
+          </div>
+          <RunsTable
+            projectId={projectId}
+            filter={{ taskId, status }}
+            showTask={false}
+            emptyMessage={
+              status === undefined ? <RunsEmpty schedule={schedule} now={now} /> : undefined
+            }
+          />
+        </section>
 
-      <Section title="Schedule">
-        {task.schedule === undefined ? (
-          <p className="text-sm text-muted-foreground">This Task has no schedule.</p>
-        ) : (
-          <ScheduleRows schedule={task.schedule} />
-        )}
-      </Section>
-
-      <Section title="Settings">
-        <div className="flex flex-col">
-          <SettingsRow label="Max attempts">{retry?.maxAttempts ?? "Server default"}</SettingsRow>
-          <SettingsRow label="Delays">
-            {retry?.delays === undefined ? "Server default" : retry.delays.join(", ")}
-          </SettingsRow>
-          <SettingsRow label="Start deadline">{task.startDeadline ?? "None"}</SettingsRow>
+        <div className="flex min-w-0 flex-col gap-4 lg:self-start">
+          <ScheduleCard schedule={schedule} now={now} />
+          <WorkersCard workers={task.workers} now={now} />
+          <Card size="sm">
+            <CardHeader>
+              <CardTitle className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+                Task defaults
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <FactGrid columns={2}>
+                <Fact label="Max attempts">{maxAttemptsText(task.retry)}</Fact>
+                <Fact label="Retry delays">{delaysText(task.retry)}</Fact>
+                <Fact label="Start deadline">{task.startDeadline ?? "None"}</Fact>
+                <Fact label="First registered">{formatDateTime(task.createdAt)}</Fact>
+                <Fact label="Last registered">{formatDateTime(task.lastRegisteredAt)}</Fact>
+              </FactGrid>
+            </CardContent>
+          </Card>
         </div>
-      </Section>
-
-      <Section title="Workers">
-        <TaskWorkersTable workers={task.workers} />
-      </Section>
-
-      <Section title="Runs">
-        <RunsTable
-          projectId={projectId}
-          filter={{ taskId }}
-          showTask={false}
-          emptyMessage={<RunsEmpty schedule={task.schedule} now={now} />}
-        />
-      </Section>
+      </div>
     </div>
   );
 }

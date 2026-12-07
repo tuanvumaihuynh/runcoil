@@ -58,6 +58,7 @@ var errorCodes = map[apperr.Code]runcoilv1.ErrorCode{
 	apperr.CodeInvalidRegistration: runcoilv1.ErrorCode_ERROR_CODE_INVALID_REGISTRATION,
 	apperr.CodeStaleLease:          runcoilv1.ErrorCode_ERROR_CODE_STALE_LEASE,
 	apperr.CodeOutputTooLarge:      runcoilv1.ErrorCode_ERROR_CODE_OUTPUT_TOO_LARGE,
+	apperr.CodeInputTooLarge:       runcoilv1.ErrorCode_ERROR_CODE_INPUT_TOO_LARGE,
 }
 
 // errorInterceptor is the one place that translates errors for a Connect client. A

@@ -1,0 +1,38 @@
+syntax = "proto3";
+
+package runcoil.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/duration.proto";
+
+// Every call takes the project's API key, the same key its workers use.
+service ClientService {
+  // Invoke creates a Run of a Task. A resend with the same idempotency_key returns the same
+  // Run; the same key with another request fails with IDEMPOTENCY_CONFLICT and that Run's
+  // ID. An unknown Task is NOT_FOUND, input that is not JSON is INVALID_ARGUMENT, and input
+  // over the server's limit is INPUT_TOO_LARGE.
+  rpc Invoke(InvokeRequest) returns (InvokeResponse);
+}
+
+message InvokeRequest {
+  // The app that declares the Task, as its workers send it at Register.
+  string app = 1 [(buf.validate.field).string = {
+    min_len: 1
+    max_bytes: 255
+  }];
+  string task = 2 [(buf.validate.field).string = {
+    min_len: 1
+    max_bytes: 255
+  }];
+  // JSON text, passed to the handler as is, so numbers keep their precision. Empty: null.
+  string input = 3;
+  // Optional. Within the server's idempotency window, the same key gives the same Run.
+  string idempotency_key = 4 [(buf.validate.field).string.max_bytes = 255];
+  // Optional. The Run waits this long before it is ready.
+  google.protobuf.Duration delay = 5 [(buf.validate.field).duration.gte = {}];
+}
+
+// The Run that Invoke created, or the one an earlier call with the same key created.
+message InvokeResponse {
+  string run_id = 1;
+}

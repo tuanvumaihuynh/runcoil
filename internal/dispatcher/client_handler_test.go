@@ -1,12 +1,12 @@
-package api
+package dispatcher
 
 import (
 	"context"
 	"errors"
-	"net/http"
-	"net/http/httptest"
+	"log/slog"
 	"testing"
 	"time"
+	"uuid"
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
@@ -21,14 +21,60 @@ import (
 	"github.com/runcoil/runcoil/proto/gen/go/runcoil/v1/runcoilv1connect"
 )
 
+const testLiveKey = "rc_api_live" //nolint:gosec // A test value, not a credential.
+
+var (
+	testProjectID = uuid.MustParse("019a5b1e-7c2d-7000-8000-4b1d2c3e4f51")
+	testRunID     = uuid.MustParse("019a5b1e-7c2d-7000-8000-4b1d2c3e4f52")
+)
+
+// fakeAPIKeyService accepts testLiveKey alone, for testProjectID.
+type fakeAPIKeyService struct {
+	services.APIKeyService
+
+	gotKey string
+}
+
+func (f *fakeAPIKeyService) AuthenticateAPIKey(_ context.Context, key string) (uuid.UUID, error) {
+	f.gotKey = key
+	if key != testLiveKey {
+		return uuid.Nil(), apperr.Unauthenticated(apperr.CodeUnauthenticated, "invalid api key")
+	}
+
+	return testProjectID, nil
+}
+
+type fakeRunService struct {
+	services.RunService
+
+	err     error
+	invoked services.InvokeTaskParams
+}
+
+func (f *fakeRunService) InvokeTask(_ context.Context, params services.InvokeTaskParams) (uuid.UUID, error) {
+	f.invoked = params
+	if f.err != nil {
+		return uuid.Nil(), f.err
+	}
+
+	return testRunID, nil
+}
+
+// newClient serves a dispatcher with the fake services and returns a client of its client
+// API that sends key.
 func newClient(t *testing.T, apiKeyService *fakeAPIKeyService, runService *fakeRunService, key string) runcoilv1connect.ClientServiceClient {
 	t.Helper()
 
-	server := httptest.NewServer(newTestServer(t, Config{Port: 8080}, testServices{apiKey: apiKeyService, run: runService}))
-	t.Cleanup(server.Close)
+	cfg := Config{Port: 7070, ClaimInterval: time.Hour, HeartbeatInterval: time.Hour, WorkerTTL: 2 * time.Hour}
+	s := New(cfg, slog.New(slog.DiscardHandler), fakeWorkerStore{}, nil, nil, apiKeyService, runService)
+	base, done := start(t, s)
+	t.Cleanup(func() {
+		s.Stop()
+		assert.NoError(t, wait(t, done))
+	})
 
 	return runcoilv1connect.NewClientServiceClient(
-		connect.NewClient(connecthttp.NewTransport(server.Client(), server.URL), bearer(key)),
+		connect.NewClient(connecthttp.NewTransport(h2Client(), base), bearer(key)),
 	)
 }
 
@@ -146,28 +192,16 @@ func TestInvokeRefused(t *testing.T) {
 	}
 }
 
-func TestInvokeRefusesAnInputOverTheLimit(t *testing.T) {
+func TestInvokeRefusesAMessageOverTheReadLimit(t *testing.T) {
 	client := newClient(t, &fakeAPIKeyService{}, &fakeRunService{}, testLiveKey)
 
 	_, err := client.Invoke(context.Background(), &runcoilv1.InvokeRequest{
 		App:   "shop",
 		Task:  "charge",
-		Input: string(make([]byte, clientReadMaxBytes+1)),
+		Input: string(make([]byte, readMaxBytes+1)),
 	})
 
-	var connectErr *connect.Error
-	require.True(t, errors.As(err, &connectErr), err)
-	assert.Equal(t, connect.CodeResourceExhausted, connectErr.Code())
-}
-
-func TestClientAPILeavesTheDashboardRoutes(t *testing.T) {
-	h := newTestServer(t, Config{Port: 8080}, testServices{})
-
-	rec := do(t, h, call{method: http.MethodGet, path: "/livez"})
-	assert.Equal(t, http.StatusOK, rec.Code)
-
-	rec = do(t, h, call{method: http.MethodGet, path: "/api/v1/me", token: testToken})
-	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, connect.CodeResourceExhausted, connect.CodeOf(err))
 }
 
 func errorDetail(t *testing.T, err *connect.Error) *runcoilv1.ErrorDetail {

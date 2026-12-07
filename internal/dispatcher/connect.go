@@ -13,18 +13,21 @@ import (
 	"github.com/runcoil/runcoil/proto/gen/go/runcoil/v1/runcoilv1connect"
 )
 
-// readMaxBytes is the largest message a worker may send: an output at its limit, with
-// room for the rest of the message. A larger one is refused with resource_exhausted.
-const readMaxBytes = domain.MaxOutputBytes + 1<<20 // 2 MiB
+// readMaxBytes is the largest message a worker or a client may send. In JSON an Invoke's
+// input is a string, and escaping a control character takes six bytes, so an input at its
+// limit may take six times its size; the services check the sizes of inputs and outputs.
+// A larger message is refused with resource_exhausted.
+const readMaxBytes = 6*max(domain.MaxInputBytes, domain.MaxOutputBytes) + 1<<20
 
-// newHTTPServer returns the server of the worker protocol. The dispatcher holds the
-// workers' streams, so it serves their calls too.
+// newHTTPServer returns the server of the worker protocol and the client API. The
+// dispatcher holds the workers' streams, so it serves their calls too.
 func (s *Service) newHTTPServer() *http.Server {
 	server := connect.NewServer(
 		connectutil.ErrorInterceptor(s.logger),
 		validate.NewServerInterceptor(),
 	)
 	runcoilv1connect.RegisterWorkerServiceHandler(server, workerHandler{s: s})
+	runcoilv1connect.RegisterClientServiceHandler(server, clientHandler{s: s})
 
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, server, connecthttp.WithReadMaxBytes(readMaxBytes))

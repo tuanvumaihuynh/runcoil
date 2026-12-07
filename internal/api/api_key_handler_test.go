@@ -25,7 +25,6 @@ type fakeAPIKeyService struct {
 
 	created services.CreateAPIKeyParams
 	revoked uuid.UUID
-	gotKey  string
 }
 
 func (f *fakeAPIKeyService) ListAPIKeys(context.Context, uuid.UUID) ([]domain.APIKey, error) {
@@ -46,16 +45,8 @@ func (f *fakeAPIKeyService) RevokeAPIKey(_ context.Context, params services.Revo
 	return f.err
 }
 
-// testLiveKey is the one key the fake API key service accepts, for testProjectID.
-const testLiveKey = "rc_api_live" //nolint:gosec // A test value, not a credential.
-
-func (f *fakeAPIKeyService) AuthenticateAPIKey(_ context.Context, key string) (uuid.UUID, error) {
-	f.gotKey = key
-	if key != testLiveKey {
-		return uuid.Nil(), apperr.Unauthenticated(apperr.CodeUnauthenticated, "invalid api key")
-	}
-
-	return testProjectID, nil
+func (f *fakeAPIKeyService) AuthenticateAPIKey(context.Context, string) (uuid.UUID, error) {
+	return uuid.Nil(), f.err
 }
 
 func TestListAPIKeys(t *testing.T) {

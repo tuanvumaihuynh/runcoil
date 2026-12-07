@@ -75,18 +75,6 @@ func run() error {
 		return fmt.Errorf("seed: %w", err)
 	}
 
-	cfg.Dispatcher.MaxLostAttempts = cfg.Scheduler.MaxLostAttempts
-	dispatcherService := dispatcher.New(cfg.Dispatcher, logger, store, store, store)
-
-	cfg.Scheduler.WorkerTTL = cfg.Dispatcher.WorkerTTL
-	schedulerService := scheduler.New(cfg.Scheduler, logger, store, store)
-
-	// The API serves the health checks of the whole process, so the probes call one port.
-	checks := healthutil.New()
-	checks.Add("postgres", pool.Ping)
-	checks.Add("dispatcher", dispatcherService.Ready)
-	checks.Add("scheduler", schedulerService.Ready)
-
 	cfg.Account.BootstrapAdminUsername = cfg.Seed.AdminUsername
 	cfg.Account.BootstrapAdminPassword = cfg.Seed.AdminPassword
 	accountService := account.New(cfg.Account, store, store, store)
@@ -96,6 +84,26 @@ func run() error {
 	workerService := worker.New(store)
 	runService := runservice.New(cfg.Run, store)
 	taskService := task.New(store)
+
+	cfg.Dispatcher.MaxLostAttempts = cfg.Scheduler.MaxLostAttempts
+	dispatcherService := dispatcher.New(
+		cfg.Dispatcher,
+		logger,
+		store,
+		store,
+		store,
+		apiKeyService,
+		runService,
+	)
+
+	cfg.Scheduler.WorkerTTL = cfg.Dispatcher.WorkerTTL
+	schedulerService := scheduler.New(cfg.Scheduler, logger, store, store)
+
+	// The API serves the health checks of the whole process, so the probes call one port.
+	checks := healthutil.New()
+	checks.Add("postgres", pool.Ping)
+	checks.Add("dispatcher", dispatcherService.Ready)
+	checks.Add("scheduler", schedulerService.Ready)
 
 	apiService, err := api.New(
 		cfg.API,

@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/runcoil/runcoil/internal/domain"
+	"github.com/runcoil/runcoil/internal/services"
 	"github.com/runcoil/runcoil/internal/store"
 )
 
@@ -81,7 +82,7 @@ func (c RetryConfig) Policy() domain.RetryPolicy {
 
 // RegisterFlags declares every key with its default and help text.
 func (c *Config) RegisterFlags(fs *pflag.FlagSet) {
-	fs.IntVar(&c.Port, "dispatcher.port", 7070, "Port of the worker protocol.")
+	fs.IntVar(&c.Port, "dispatcher.port", 7070, "Port of the worker protocol and the client API, over HTTP/2.")
 	fs.DurationVar(&c.ClaimInterval, "dispatcher.claim-interval", time.Second, "How often the dispatcher claims queued Runs for the workers with free slots.")
 	fs.DurationVar(&c.HeartbeatInterval, "dispatcher.heartbeat-interval", 10*time.Second, "How often a worker sends a heartbeat, and the server a keepalive.")
 	fs.DurationVar(&c.WorkerTTL, "dispatcher.worker-ttl", 30*time.Second, "With no heartbeat for longer than this, a worker session ends.")
@@ -123,6 +124,9 @@ type Service struct {
 	runStore    store.RunStore
 	apiKeyStore store.APIKeyStore
 
+	apiKeyService services.APIKeyService
+	runService    services.RunService
+
 	// id is this dispatcher's. Each stream it holds carries it, and a claim checks it,
 	// so only the dispatcher holding a worker's stream claims Runs for that worker.
 	id uuid.UUID
@@ -142,18 +146,28 @@ type Service struct {
 }
 
 // New creates the dispatcher. It serves and claims nothing until Run.
-func New(cfg Config, logger *slog.Logger, workerStore store.WorkerStore, runStore store.RunStore, apiKeyStore store.APIKeyStore) *Service {
+func New(
+	cfg Config,
+	logger *slog.Logger,
+	workerStore store.WorkerStore,
+	runStore store.RunStore,
+	apiKeyStore store.APIKeyStore,
+	apiKeyService services.APIKeyService,
+	runService services.RunService,
+) *Service {
 	return &Service{
-		cfg:         cfg,
-		logger:      logger,
-		workerStore: workerStore,
-		runStore:    runStore,
-		apiKeyStore: apiKeyStore,
-		id:          uuid.NewV7(),
-		streams:     make(map[uuid.UUID]*stream),
-		beats:       make(map[uuid.UUID]time.Time),
-		keyUses:     make(map[uuid.UUID]time.Time),
-		stopped:     make(chan struct{}),
+		cfg:           cfg,
+		logger:        logger,
+		workerStore:   workerStore,
+		runStore:      runStore,
+		apiKeyStore:   apiKeyStore,
+		apiKeyService: apiKeyService,
+		runService:    runService,
+		id:            uuid.NewV7(),
+		streams:       make(map[uuid.UUID]*stream),
+		beats:         make(map[uuid.UUID]time.Time),
+		keyUses:       make(map[uuid.UUID]time.Time),
+		stopped:       make(chan struct{}),
 	}
 }
 

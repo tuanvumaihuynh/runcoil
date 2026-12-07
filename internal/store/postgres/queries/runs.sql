@@ -55,8 +55,8 @@ SELECT id FROM runs WHERE id = ANY (@ids::uuid[]) AND status IN ('queued', 'runn
 -- and the queue row its start deadline, as they are now; @start_deadline_ats is the
 -- deadline of a Task that sets none.
 WITH created AS (
-    INSERT INTO runs (id, created_at, project_id, task_id, status, config)
-    SELECT v.id, now(), t.project_id, t.id, 'queued', jsonb_build_object('retry', t.retry_policy)
+    INSERT INTO runs (id, created_at, project_id, task_id, source, status, config)
+    SELECT v.id, now(), t.project_id, t.id, 'schedule', 'queued', jsonb_build_object('retry', t.retry_policy)
     FROM (SELECT unnest(@ids::uuid[]) AS id, unnest(@task_ids::uuid[]) AS task_id) AS v
     JOIN tasks t ON t.id = v.task_id
     RETURNING id, project_id, task_id
@@ -67,6 +67,37 @@ FROM created c
 JOIN tasks t ON t.id = c.task_id
 JOIN (SELECT unnest(@ids::uuid[]) AS id, unnest(@start_deadline_ats::timestamptz[]) AS start_deadline_at) AS v
   ON v.id = c.id;
+
+-- name: RunCreateInvoked :one
+-- One Run of the Task named by @app and @name in the project, with @input. With no
+-- @delay it is queued at once; with one it waits in run_delayed. config keeps the Task's
+-- retry policy, and the queue row its start deadline, counted from when the Run is ready.
+-- No row: the project has no such Task.
+WITH t AS (
+    SELECT id, project_id, retry_policy, start_deadline
+    FROM tasks
+    WHERE project_id = @project_id::uuid AND app = @app::text AND name = @name::text
+), created AS (
+    INSERT INTO runs (id, created_at, project_id, task_id, source, status, input, config)
+    SELECT @id::uuid, now(), t.project_id, t.id, 'invoke', 'queued', sqlc.narg(input)::bytea,
+           jsonb_build_object('retry', t.retry_policy)
+    FROM t
+    RETURNING id, project_id, task_id
+), queued AS (
+    INSERT INTO run_queue (run_id, project_id, task_id, ready_at, start_deadline_at)
+    SELECT c.id, c.project_id, c.task_id, now(), now() + t.start_deadline
+    FROM created c, t
+    WHERE sqlc.narg(delay)::interval IS NULL
+    RETURNING run_id
+), delayed AS (
+    INSERT INTO run_delayed (run_id, project_id, task_id, ready_at, start_deadline_at)
+    SELECT c.id, c.project_id, c.task_id, now() + sqlc.narg(delay)::interval,
+           now() + sqlc.narg(delay)::interval + t.start_deadline
+    FROM created c, t
+    WHERE sqlc.narg(delay)::interval IS NOT NULL
+    RETURNING run_id
+)
+SELECT id FROM created;
 
 -- name: RunList :many
 SELECT r.id, r.status, r.task_id, t.app AS task_app, t.name AS task_name, r.error_code,

@@ -14,6 +14,13 @@ type APIKeyStore interface {
 	CreateAPIKey(ctx context.Context, params CreateAPIKeyParams) (domain.APIKey, error)
 	RevokeAPIKey(ctx context.Context, projectID, id uuid.UUID) error
 	TouchAPIKeys(ctx context.Context, ids []uuid.UUID, usedAt []time.Time) error
+	GetLiveAPIKeyByHash(ctx context.Context, keyHash []byte) (LiveAPIKey, error)
+}
+
+// LiveAPIKey is a key that is not revoked, and the project it belongs to.
+type LiveAPIKey struct {
+	ID        uuid.UUID
+	ProjectID uuid.UUID
 }
 
 // CreateAPIKeyParams is a new API key. Only the hash of the key is stored.

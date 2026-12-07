@@ -2,16 +2,18 @@ package services
 
 import (
 	"context"
+	"time"
 	"uuid"
 
 	"github.com/runcoil/runcoil/internal/domain"
 	"github.com/runcoil/runcoil/pkg/paging"
 )
 
-// RunService reads the Runs of a project.
+// RunService creates and reads the Runs of a project.
 type RunService interface {
 	ListRuns(ctx context.Context, params ListRunsParams) (paging.List[domain.RunSummary], error)
 	GetRun(ctx context.Context, params GetRunParams) (domain.RunDetail, error)
+	InvokeTask(ctx context.Context, params InvokeTaskParams) (uuid.UUID, error)
 }
 
 // ListRunsParams asks for one page of a project's Runs that match Filter, newest first.
@@ -25,4 +27,15 @@ type ListRunsParams struct {
 type GetRunParams struct {
 	ProjectID uuid.UUID
 	RunID     uuid.UUID
+}
+
+// InvokeTaskParams asks for a new Run of the Task named by App and Task in a project.
+// Input is JSON text, or empty for no input. IdempotencyKey and Delay are optional.
+type InvokeTaskParams struct {
+	ProjectID      uuid.UUID
+	App            string
+	Task           string
+	Input          []byte
+	IdempotencyKey *string
+	Delay          *time.Duration
 }

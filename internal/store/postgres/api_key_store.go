@@ -63,3 +63,18 @@ func (s *Store) TouchAPIKeys(ctx context.Context, ids []uuid.UUID, usedAt []time
 
 	return nil
 }
+
+// GetLiveAPIKeyByHash returns the key whose hash is keyHash. It returns
+// domain.ErrAPIKeyNotFound when there is no such key or it is revoked.
+func (s *Store) GetLiveAPIKeyByHash(ctx context.Context, keyHash []byte) (store.LiveAPIKey, error) {
+	row, err := s.queries.ApiKeyGetLiveByHash(ctx, s.db, keyHash)
+	if isNoRowsError(err) {
+		return store.LiveAPIKey{}, domain.ErrAPIKeyNotFound
+	}
+
+	if err != nil {
+		return store.LiveAPIKey{}, fmt.Errorf("get api key: %w", err)
+	}
+
+	return store.LiveAPIKey{ID: row.ID, ProjectID: row.ProjectID}, nil
+}

@@ -45,3 +45,6 @@ bootstrap:
 session:
   max_lifetime: 720h0m0s
   max_inactive: 168h0m0s
+
+idempotency:
+  window: 24h0m0s

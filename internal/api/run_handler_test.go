@@ -30,6 +30,7 @@ type fakeRunService struct {
 	listed     services.ListRunsParams
 	gotProject uuid.UUID
 	gotRun     uuid.UUID
+	invoked    services.InvokeTaskParams
 }
 
 func (f *fakeRunService) ListRuns(_ context.Context, params services.ListRunsParams) (paging.List[domain.RunSummary], error) {
@@ -41,6 +42,15 @@ func (f *fakeRunService) GetRun(_ context.Context, params services.GetRunParams)
 	f.gotProject = params.ProjectID
 	f.gotRun = params.RunID
 	return f.run, f.err
+}
+
+func (f *fakeRunService) InvokeTask(_ context.Context, params services.InvokeTaskParams) (uuid.UUID, error) {
+	f.invoked = params
+	if f.err != nil {
+		return uuid.Nil(), f.err
+	}
+
+	return testRunID, nil
 }
 
 func testRunSummary() domain.RunSummary {

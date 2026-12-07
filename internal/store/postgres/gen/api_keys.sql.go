@@ -66,21 +66,21 @@ func (q *Queries) ApiKeyCreate(ctx context.Context, db DBTX, arg ApiKeyCreatePar
 	return i, err
 }
 
-const apiKeyGetForRegister = `-- name: ApiKeyGetForRegister :one
+const apiKeyGetLiveByHash = `-- name: ApiKeyGetLiveByHash :one
 SELECT id, project_id
 FROM api_keys
 WHERE key_hash = $1::bytea
   AND revoked_at IS NULL
 `
 
-type ApiKeyGetForRegisterRow struct {
+type ApiKeyGetLiveByHashRow struct {
 	ID        uuid.UUID
 	ProjectID uuid.UUID
 }
 
-func (q *Queries) ApiKeyGetForRegister(ctx context.Context, db DBTX, keyHash []byte) (ApiKeyGetForRegisterRow, error) {
-	row := db.QueryRow(ctx, apiKeyGetForRegister, keyHash)
-	var i ApiKeyGetForRegisterRow
+func (q *Queries) ApiKeyGetLiveByHash(ctx context.Context, db DBTX, keyHash []byte) (ApiKeyGetLiveByHashRow, error) {
+	row := db.QueryRow(ctx, apiKeyGetLiveByHash, keyHash)
+	var i ApiKeyGetLiveByHashRow
 	err := row.Scan(&i.ID, &i.ProjectID)
 	return i, err
 }

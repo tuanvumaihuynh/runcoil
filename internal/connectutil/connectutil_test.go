@@ -1,4 +1,4 @@
-package dispatcher
+package connectutil
 
 import (
 	"context"
@@ -44,7 +44,7 @@ func TestTranslate(t *testing.T) {
 	})
 
 	t.Run("an app error keeps its code through a wrap", func(t *testing.T) {
-		err := i.translate(context.Background(), spec, fmt.Errorf("complete run: %w", errStaleLease))
+		err := i.translate(context.Background(), spec, fmt.Errorf("complete run: %w", apperr.FailedPrecondition(apperr.CodeStaleLease, "lease is no longer this attempt's")))
 
 		var connectErr *connect.Error
 		require.True(t, errors.As(err, &connectErr))
@@ -78,4 +78,28 @@ func TestToConnectError(t *testing.T) {
 	require.NotNil(t, detail)
 	assert.Equal(t, runcoilv1.ErrorCode_ERROR_CODE_INVALID_REGISTRATION, detail.GetCode())
 	assert.Equal(t, "a", detail.GetTaskName())
+}
+
+func TestToConnectErrorCarriesTheRunOfAConflict(t *testing.T) {
+	converted, err := toConnectError(apperr.Conflict(apperr.CodeIdempotencyConflict, "key in use").WithDetail("run_id", "r1"))
+	require.NoError(t, err)
+
+	assert.Equal(t, connect.CodeAlreadyExists, converted.Code())
+	require.Len(t, converted.Details(), 1)
+
+	value, err := connectproto.UnmarshalErrorDetail(converted.Details()[0])
+	require.NoError(t, err)
+
+	detail, ok := value.(*runcoilv1.ErrorDetail)
+	require.True(t, ok)
+	assert.Equal(t, runcoilv1.ErrorCode_ERROR_CODE_IDEMPOTENCY_CONFLICT, detail.GetCode())
+	assert.Equal(t, "r1", detail.GetRunId())
+}
+
+func TestToConnectErrorLeavesOutACodeTheProtosLack(t *testing.T) {
+	converted, err := toConnectError(apperr.NotFound(apperr.CodeTaskNotFound, "task not found"))
+	require.NoError(t, err)
+
+	assert.Equal(t, connect.CodeNotFound, converted.Code())
+	assert.Empty(t, converted.Details())
 }

@@ -10,13 +10,69 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"uuid"
 )
 
+const runCreateInvoked = `-- name: RunCreateInvoked :one
+WITH t AS (
+    SELECT id, project_id, retry_policy, start_deadline
+    FROM tasks
+    WHERE project_id = $1::uuid AND app = $2::text AND name = $3::text
+), created AS (
+    INSERT INTO runs (id, created_at, project_id, task_id, source, status, input, config)
+    SELECT $4::uuid, now(), t.project_id, t.id, 'invoke', 'queued', $5::bytea,
+           jsonb_build_object('retry', t.retry_policy)
+    FROM t
+    RETURNING id, project_id, task_id
+), queued AS (
+    INSERT INTO run_queue (run_id, project_id, task_id, ready_at, start_deadline_at)
+    SELECT c.id, c.project_id, c.task_id, now(), now() + t.start_deadline
+    FROM created c, t
+    WHERE $6::interval IS NULL
+    RETURNING run_id
+), delayed AS (
+    INSERT INTO run_delayed (run_id, project_id, task_id, ready_at, start_deadline_at)
+    SELECT c.id, c.project_id, c.task_id, now() + $6::interval,
+           now() + $6::interval + t.start_deadline
+    FROM created c, t
+    WHERE $6::interval IS NOT NULL
+    RETURNING run_id
+)
+SELECT id FROM created
+`
+
+type RunCreateInvokedParams struct {
+	ProjectID uuid.UUID
+	App       string
+	Name      string
+	ID        uuid.UUID
+	Input     []byte
+	Delay     pgtype.Interval
+}
+
+// One Run of the Task named by @app and @name in the project, with @input. With no
+// @delay it is queued at once; with one it waits in run_delayed. config keeps the Task's
+// retry policy, and the queue row its start deadline, counted from when the Run is ready.
+// No row: the project has no such Task.
+func (q *Queries) RunCreateInvoked(ctx context.Context, db DBTX, arg RunCreateInvokedParams) (uuid.UUID, error) {
+	row := db.QueryRow(ctx, runCreateInvoked,
+		arg.ProjectID,
+		arg.App,
+		arg.Name,
+		arg.ID,
+		arg.Input,
+		arg.Delay,
+	)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const runCreateScheduled = `-- name: RunCreateScheduled :exec
 WITH created AS (
-    INSERT INTO runs (id, created_at, project_id, task_id, status, config)
-    SELECT v.id, now(), t.project_id, t.id, 'queued', jsonb_build_object('retry', t.retry_policy)
+    INSERT INTO runs (id, created_at, project_id, task_id, source, status, config)
+    SELECT v.id, now(), t.project_id, t.id, 'schedule', 'queued', jsonb_build_object('retry', t.retry_policy)
     FROM (SELECT unnest($1::uuid[]) AS id, unnest($3::uuid[]) AS task_id) AS v
     JOIN tasks t ON t.id = v.task_id
     RETURNING id, project_id, task_id

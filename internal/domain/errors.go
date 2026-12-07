@@ -31,7 +31,8 @@ var (
 
 // The outcomes the run store reports.
 var (
-	ErrRunNotFound = errors.New("run not found")
+	ErrRunNotFound         = errors.New("run not found")
+	ErrIdempotencyConflict = errors.New("idempotency key is held by another request")
 )
 
 // The outcomes the API key store reports.

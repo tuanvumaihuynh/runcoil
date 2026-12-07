@@ -54,7 +54,7 @@ func (c *Config) Validate() error {
 	return nil
 }
 
-// Service serves the dashboard API and the health checks of the process.
+// Service serves the dashboard API, the client API and the health checks of the process.
 type Service struct {
 	cfg            Config
 	logger         *slog.Logger
@@ -163,6 +163,7 @@ func (s *Service) newHTTPServer() *http.Server {
 	mux.HandleFunc("GET /livez", s.livez)
 	mux.HandleFunc("GET /readyz", s.readyz)
 	mux.Handle("/api/", s.apiHandler())
+	s.mountClientAPI(mux)
 	mux.Handle("/", uiHandler(ui.Dist()))
 
 	if s.cfg.Swagger {

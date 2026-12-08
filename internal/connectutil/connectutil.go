@@ -23,6 +23,7 @@ var errorCodes = map[apperr.Code]runcoilv1.ErrorCode{
 	apperr.CodeUnauthenticated:     runcoilv1.ErrorCode_ERROR_CODE_UNAUTHENTICATED,
 	apperr.CodeInvalidRegistration: runcoilv1.ErrorCode_ERROR_CODE_INVALID_REGISTRATION,
 	apperr.CodeStaleLease:          runcoilv1.ErrorCode_ERROR_CODE_STALE_LEASE,
+	apperr.CodeRunCancelled:        runcoilv1.ErrorCode_ERROR_CODE_RUN_CANCELLED,
 	apperr.CodeOutputTooLarge:      runcoilv1.ErrorCode_ERROR_CODE_OUTPUT_TOO_LARGE,
 	apperr.CodeInputTooLarge:       runcoilv1.ErrorCode_ERROR_CODE_INPUT_TOO_LARGE,
 }

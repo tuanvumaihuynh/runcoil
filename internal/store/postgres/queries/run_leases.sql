@@ -1,7 +1,7 @@
 -- name: LeaseClaim :many
 -- @slots rows at most per Task through (task_id, ready_at), then @slots in all. Rows
 -- locked but not picked are released at COMMIT. A Run past its start deadline is never
--- claimed.
+-- claimed. The attempt times out after the timeout in the Run's config, if any.
 WITH picked AS (
     SELECT q.run_id
     FROM unnest(@task_ids::uuid[]) AS t(task_id)
@@ -21,35 +21,46 @@ WITH picked AS (
     WHERE run_id IN (SELECT run_id FROM picked)
     RETURNING run_id, project_id, task_id, retry_step_id, retry_count, lost_count
 )
-INSERT INTO run_leases (run_id, project_id, task_id, worker_id, retry_step_id, retry_count, lost_count)
-SELECT run_id, project_id, task_id, @worker_id::uuid, retry_step_id, retry_count, lost_count
-FROM moved
+INSERT INTO run_leases (run_id, project_id, task_id, worker_id, timeout_at, retry_step_id, retry_count, lost_count)
+SELECT m.run_id, m.project_id, m.task_id, @worker_id::uuid, now() + (r.config ->> 'timeout')::interval,
+       m.retry_step_id, m.retry_count, m.lost_count
+FROM moved m
+JOIN runs r ON r.id = m.run_id
 RETURNING run_id, lease_epoch;
 
 -- name: LeaseReleaseUnknown :many
 -- Leases the worker did not report: it dropped the attempt, or never got it, so each
 -- counts as lost.
 -- lost_count + 1, then back to the queue, or, above @max_lost, the Run fails with
--- attempt_lost. failed is true for a Run that failed.
+-- attempt_lost. A lease with a pending cancel ends its Run as the cancel says instead:
+-- no handler runs it, so none will answer. failed is true for a Run that ended.
 WITH unknown AS (
     DELETE FROM run_leases
     WHERE worker_id = @worker_id::uuid AND lease_epoch <> ALL (@held_epochs::bigint[])
-    RETURNING run_id, project_id, task_id, retry_step_id, retry_count, lost_count + 1 AS lost_count
+    RETURNING run_id, project_id, task_id, retry_step_id, retry_count, lost_count + 1 AS lost_count, cancel_reason
+), timed_out AS (
+    UPDATE runs
+    SET status = 'failed', error_code = 'timeout', error_message = 'the attempt ran past the timeout of its Task', ended_at = now()
+    FROM unknown
+    WHERE runs.id = unknown.run_id AND unknown.cancel_reason = 'timeout'
+    RETURNING runs.id
 ), failed AS (
     UPDATE runs
     SET status = 'failed', error_code = 'attempt_lost',
         error_message = 'the run was lost too many times before its worker reported a result',
         ended_at = now()
     FROM unknown
-    WHERE runs.id = unknown.run_id AND unknown.lost_count > @max_lost::integer
+    WHERE runs.id = unknown.run_id AND unknown.cancel_reason IS NULL AND unknown.lost_count > @max_lost::integer
     RETURNING runs.id
 ), requeued AS (
     INSERT INTO run_queue (run_id, project_id, task_id, ready_at, retry_step_id, retry_count, lost_count)
     SELECT run_id, project_id, task_id, now(), retry_step_id, retry_count, lost_count
     FROM unknown
-    WHERE lost_count <= @max_lost::integer
+    WHERE cancel_reason IS NULL AND lost_count <= @max_lost::integer
     RETURNING run_id
 )
+SELECT id AS run_id, true AS failed FROM timed_out
+UNION ALL
 SELECT id AS run_id, true AS failed FROM failed
 UNION ALL
 SELECT run_id, false AS failed FROM requeued;
@@ -65,8 +76,9 @@ WHERE NOT EXISTS (
 
 -- name: LeaseLock :one
 -- First statement of every worker call on a Run. config is the Task's settings when the
--- Run was created.
-SELECT l.retry_step_id, l.retry_count, r.config
+-- Run was created. The row lock makes LeaseRequestTimeoutCancels skip the lease, so
+-- cancel_reason cannot change before the call commits.
+SELECT l.retry_step_id, l.retry_count, l.cancel_reason, r.config
 FROM run_leases l
 JOIN runs r ON r.id = l.run_id
 WHERE l.run_id = @run_id::uuid AND l.lease_epoch = @lease_epoch::bigint AND l.worker_id = @worker_id::uuid
@@ -94,7 +106,8 @@ WHERE run_id = @run_id::uuid AND retry_step_id = @step_id::text;
 
 -- name: LeaseReleaseOfWorker :many
 -- The leases of a worker that deregistered go back to the queue. Not the worker's fault:
--- lost_count stays as it is.
+-- lost_count stays as it is. A lease with a pending cancel ends its Run as the cancel
+-- says instead. failed is true for a Run that ended.
 WITH released AS (
     DELETE FROM run_leases
     WHERE run_id IN (
@@ -103,16 +116,28 @@ WITH released AS (
         ORDER BY run_id
         FOR UPDATE
     )
-    RETURNING run_id, project_id, task_id, retry_step_id, retry_count, lost_count
+    RETURNING run_id, project_id, task_id, retry_step_id, retry_count, lost_count, cancel_reason
+), timed_out AS (
+    UPDATE runs
+    SET status = 'failed', error_code = 'timeout', error_message = 'the attempt ran past the timeout of its Task', ended_at = now()
+    FROM released
+    WHERE runs.id = released.run_id AND released.cancel_reason = 'timeout'
+    RETURNING runs.id
+), requeued AS (
+    INSERT INTO run_queue (run_id, project_id, task_id, ready_at, retry_step_id, retry_count, lost_count)
+    SELECT run_id, project_id, task_id, now(), retry_step_id, retry_count, lost_count
+    FROM released
+    WHERE cancel_reason IS NULL
+    RETURNING run_id
 )
-INSERT INTO run_queue (run_id, project_id, task_id, ready_at, retry_step_id, retry_count, lost_count)
-SELECT run_id, project_id, task_id, now(), retry_step_id, retry_count, lost_count
-FROM released
-RETURNING run_id;
+SELECT id AS run_id, true AS failed FROM timed_out
+UNION ALL
+SELECT run_id, false AS failed FROM requeued;
 
 -- name: LeaseRequeueLost :many
 -- The leases of dead workers: lost_count + 1, then back to the queue, or, above
--- @max_lost, the Run fails with attempt_lost. lost is true for a Run that failed.
+-- @max_lost, the Run fails with attempt_lost. A lease with a pending cancel ends its Run
+-- as the cancel says instead. failed is true for a Run that ended.
 WITH lost AS (
     DELETE FROM run_leases
     WHERE run_id IN (
@@ -121,22 +146,90 @@ WITH lost AS (
         ORDER BY run_id
         FOR UPDATE
     )
-    RETURNING run_id, project_id, task_id, retry_step_id, retry_count, lost_count + 1 AS lost_count
+    RETURNING run_id, project_id, task_id, retry_step_id, retry_count, lost_count + 1 AS lost_count, cancel_reason
+), timed_out AS (
+    UPDATE runs
+    SET status = 'failed', error_code = 'timeout', error_message = 'the attempt ran past the timeout of its Task', ended_at = now()
+    FROM lost
+    WHERE runs.id = lost.run_id AND lost.cancel_reason = 'timeout'
+    RETURNING runs.id
 ), failed AS (
     UPDATE runs
     SET status = 'failed', error_code = 'attempt_lost',
         error_message = 'the run was lost by too many workers that stopped while running it',
         ended_at = now()
     FROM lost
-    WHERE runs.id = lost.run_id AND lost.lost_count > @max_lost::integer
+    WHERE runs.id = lost.run_id AND lost.cancel_reason IS NULL AND lost.lost_count > @max_lost::integer
     RETURNING runs.id
 ), requeued AS (
     INSERT INTO run_queue (run_id, project_id, task_id, ready_at, retry_step_id, retry_count, lost_count)
     SELECT run_id, project_id, task_id, now(), retry_step_id, retry_count, lost_count
     FROM lost
-    WHERE lost_count <= @max_lost::integer
+    WHERE cancel_reason IS NULL AND lost_count <= @max_lost::integer
     RETURNING run_id
 )
+SELECT id AS run_id, true AS failed FROM timed_out
+UNION ALL
 SELECT id AS run_id, true AS failed FROM failed
 UNION ALL
 SELECT run_id, false AS failed FROM requeued;
+
+-- name: LeaseEndCancelled :one
+-- The lease has a pending cancel: its Run ends as the cancel says, and the worker's call
+-- changes nothing else.
+WITH released AS (
+    DELETE FROM run_leases
+    WHERE run_id = @run_id::uuid AND lease_epoch = @lease_epoch::bigint AND worker_id = @worker_id::uuid
+      AND cancel_reason = 'timeout'
+    RETURNING run_id
+)
+UPDATE runs r
+SET status = 'failed', error_code = 'timeout', error_message = 'the attempt ran past the timeout of its Task', ended_at = now()
+FROM released
+WHERE r.id = released.run_id
+RETURNING r.id;
+
+-- name: LeaseRequestTimeoutCancels :many
+-- At most @batch_size attempts past their timeout get a pending cancel. The worker is
+-- told after COMMIT.
+WITH due AS (
+    SELECT run_id
+    FROM run_leases
+    WHERE timeout_at <= now() AND cancel_reason IS NULL
+    ORDER BY timeout_at
+    LIMIT @batch_size::integer
+    FOR UPDATE SKIP LOCKED
+)
+UPDATE run_leases l
+SET cancel_reason = 'timeout', cancel_requested_at = now()
+FROM due
+WHERE l.run_id = due.run_id
+RETURNING l.run_id, l.lease_epoch, l.worker_id;
+
+-- name: LeaseFinalizeUnackedCancels :many
+-- At most @batch_size attempts whose worker did not answer their cancel within @grace end
+-- their Runs on the server. A late call from the worker gets STALE_LEASE.
+WITH due AS (
+    SELECT run_id
+    FROM run_leases
+    WHERE cancel_reason IS NOT NULL AND cancel_requested_at <= now() - @grace::interval
+    ORDER BY cancel_requested_at
+    LIMIT @batch_size::integer
+    FOR UPDATE SKIP LOCKED
+), released AS (
+    DELETE FROM run_leases l
+    USING due
+    WHERE l.run_id = due.run_id
+    RETURNING l.run_id
+)
+UPDATE runs r
+SET status = 'failed', error_code = 'timeout', error_message = 'the attempt ran past the timeout of its Task', ended_at = now()
+FROM released
+WHERE r.id = released.run_id
+RETURNING r.id;
+
+-- name: LeaseListPendingCancels :many
+-- The attempts of the worker with a pending cancel, told again on a new stream.
+SELECT run_id, lease_epoch
+FROM run_leases
+WHERE worker_id = @worker_id::uuid AND cancel_reason IS NOT NULL;

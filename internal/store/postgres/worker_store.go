@@ -203,6 +203,15 @@ func (s *Store) AttachStream(ctx context.Context, params domain.AttachStreamPara
 			result.NotHeld = append(result.NotHeld, domain.Lease{RunID: row.RunID, Epoch: row.LeaseEpoch})
 		}
 
+		pending, err := s.queries.LeaseListPendingCancels(ctx, tx, params.WorkerID)
+		if err != nil {
+			return fmt.Errorf("list pending cancels: %w", err)
+		}
+
+		for _, row := range pending {
+			result.TimedOut = append(result.TimedOut, domain.Lease{RunID: row.RunID, Epoch: row.LeaseEpoch})
+		}
+
 		params.Attached(result.NotHeld)
 
 		return nil

@@ -25,6 +25,9 @@ type TaskDefinition struct {
 	Name          string
 	Retry         *RetryPolicy
 	StartDeadline *time.Duration
+	// Timeout bounds one attempt. Past it the attempt is cancelled and the Run fails with
+	// FailureCodeTimeout.
+	Timeout *time.Duration
 	// Schedule makes a Run at each tick of its cron. Nil: the Task has no schedule.
 	Schedule *Schedule
 }

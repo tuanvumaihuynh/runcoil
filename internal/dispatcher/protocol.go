@@ -22,6 +22,7 @@ var (
 	errInvalidAPIKey       = apperr.Unauthenticated(apperr.CodeUnauthenticated, "invalid api key")
 	errInvalidSessionToken = apperr.Unauthenticated(apperr.CodeUnauthenticated, "invalid session token")
 	errStaleLease          = apperr.FailedPrecondition(apperr.CodeStaleLease, "lease is no longer this attempt's")
+	errRunCancelled        = apperr.FailedPrecondition(apperr.CodeRunCancelled, "run was cancelled; stop the handler")
 )
 
 // HeartbeatInterval is how often a worker sends a heartbeat.
@@ -174,6 +175,16 @@ func (s *Service) CompleteStep(ctx context.Context, params domain.CompleteStepPa
 			return domain.StepResult{}, errStaleLease
 		}
 
+		if errors.Is(err, domain.ErrRunCancelled) {
+			s.release(params.WorkerID, params.Lease)
+			s.logger.DebugContext(ctx, "run ended by its cancel",
+				slog.String("run_id", params.Lease.RunID.String()),
+				slog.String("step_id", params.StepID),
+			)
+
+			return domain.StepResult{}, errRunCancelled
+		}
+
 		return domain.StepResult{}, fmt.Errorf("complete step: %w", err)
 	}
 
@@ -254,7 +265,7 @@ func (s *Service) CompleteRun(ctx context.Context, worker domain.Worker, lease d
 	}
 
 	end := result.End()
-	ended, err := s.runStore.FinishRun(ctx, worker.ID, lease, end)
+	finished, err := s.runStore.FinishRun(ctx, worker.ID, lease, end)
 	if err != nil {
 		if errors.Is(err, domain.ErrStaleLease) {
 			s.release(worker.ID, lease)
@@ -266,7 +277,7 @@ func (s *Service) CompleteRun(ctx context.Context, worker domain.Worker, lease d
 
 	s.release(worker.ID, lease)
 
-	if !ended {
+	if !finished.Ended {
 		s.logger.DebugContext(ctx, "run already ended", slog.String("run_id", lease.RunID.String()))
 		return nil
 	}
@@ -275,10 +286,10 @@ func (s *Service) CompleteRun(ctx context.Context, worker domain.Worker, lease d
 		slog.String("run_id", lease.RunID.String()),
 		slog.Int64("epoch", lease.Epoch),
 		slog.String("worker_id", worker.ID.String()),
-		slog.String("status", string(end.Status)),
+		slog.String("status", string(finished.Status)),
 	}
-	if end.Failure != nil {
-		attrs = append(attrs, slog.String("error_code", string(end.Failure.Code)))
+	if finished.Code != nil {
+		attrs = append(attrs, slog.String("error_code", string(*finished.Code)))
 	}
 
 	s.logger.LogAttrs(ctx, slog.LevelDebug, "run ended", attrs...)

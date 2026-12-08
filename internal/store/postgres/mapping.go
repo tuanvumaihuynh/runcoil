@@ -77,6 +77,7 @@ func taskUpsertParams(id, projectID uuid.UUID, app string, def domain.TaskDefini
 		ProjectID:     projectID,
 		App:           app,
 		Name:          def.Name,
+		Timeout:       interval(def.Timeout),
 		StartDeadline: interval(def.StartDeadline),
 	}
 

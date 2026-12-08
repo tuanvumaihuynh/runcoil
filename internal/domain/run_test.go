@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestRunResultEnd(t *testing.T) {
@@ -31,4 +32,13 @@ func TestFailureCodeRetriable(t *testing.T) {
 	assert.False(t, FailureCodePanic.Retriable())
 	assert.False(t, FailureCodeOutputNotEncodable.Retriable())
 	assert.False(t, FailureCodeOutputTooLarge.Retriable())
+}
+
+func TestCancelledEndsAsAnErrorWithoutAPendingCancel(t *testing.T) {
+	end := RunResult{Output: []byte(`1`), Cancelled: true}.End()
+
+	assert.Equal(t, RunStatusFailed, end.Status)
+	assert.Nil(t, end.Output)
+	require.NotNil(t, end.Failure)
+	assert.Equal(t, FailureCodeError, end.Failure.Code)
 }

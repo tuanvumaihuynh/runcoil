@@ -74,6 +74,10 @@ func (r Registration) Validate() error {
 			return &RegistrationError{Message: "start deadline must be greater than 0", TaskName: def.Name}
 		}
 
+		if def.Timeout != nil && *def.Timeout <= 0 {
+			return &RegistrationError{Message: "timeout must be greater than 0", TaskName: def.Name}
+		}
+
 		if def.Schedule != nil {
 			if err := def.Schedule.Validate(); err != nil {
 				return &RegistrationError{Message: "schedule: " + err.Error(), TaskName: def.Name}
@@ -167,11 +171,14 @@ type AttachStreamParams struct {
 
 // AttachStreamResult is what a new stream changed. NotHeld are the reported attempts the
 // worker no longer holds. Requeued and Failed count the leases it did not report: back in
-// the queue, or failed with FailureCodeAttemptLost.
+// the queue, or failed with FailureCodeAttemptLost or, after a cancel, FailureCodeTimeout.
 type AttachStreamResult struct {
 	NotHeld  []Lease
 	Requeued int
 	Failed   int
+	// TimedOut are the attempts the worker still holds that have a pending timeout cancel,
+	// which the new stream tells it again.
+	TimedOut []Lease
 }
 
 // ClaimRunsParams claims up to Slots queued Runs of TaskIDs for the worker on the stream.

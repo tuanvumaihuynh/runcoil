@@ -43,5 +43,6 @@ var (
 var (
 	ErrSessionEnded = errors.New("worker session has ended")
 	ErrStaleLease   = errors.New("lease is no longer the attempt's")
+	ErrRunCancelled = errors.New("run was cancelled")
 	ErrStreamFenced = errors.New("worker's stream is no longer this one")
 )

@@ -34,9 +34,11 @@ WITH picked AS (
     WHERE run_id IN (SELECT run_id FROM picked)
     RETURNING run_id, project_id, task_id, retry_step_id, retry_count, lost_count
 )
-INSERT INTO run_leases (run_id, project_id, task_id, worker_id, retry_step_id, retry_count, lost_count)
-SELECT run_id, project_id, task_id, $1::uuid, retry_step_id, retry_count, lost_count
-FROM moved
+INSERT INTO run_leases (run_id, project_id, task_id, worker_id, timeout_at, retry_step_id, retry_count, lost_count)
+SELECT m.run_id, m.project_id, m.task_id, $1::uuid, now() + (r.config ->> 'timeout')::interval,
+       m.retry_step_id, m.retry_count, m.lost_count
+FROM moved m
+JOIN runs r ON r.id = m.run_id
 RETURNING run_id, lease_epoch
 `
 
@@ -53,7 +55,7 @@ type LeaseClaimRow struct {
 
 // @slots rows at most per Task through (task_id, ready_at), then @slots in all. Rows
 // locked but not picked are released at COMMIT. A Run past its start deadline is never
-// claimed.
+// claimed. The attempt times out after the timeout in the Run's config, if any.
 func (q *Queries) LeaseClaim(ctx context.Context, db DBTX, arg LeaseClaimParams) ([]LeaseClaimRow, error) {
 	rows, err := db.Query(ctx, leaseClaim, arg.WorkerID, arg.TaskIds, arg.Slots)
 	if err != nil {
@@ -67,6 +69,83 @@ func (q *Queries) LeaseClaim(ctx context.Context, db DBTX, arg LeaseClaimParams)
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const leaseEndCancelled = `-- name: LeaseEndCancelled :one
+WITH released AS (
+    DELETE FROM run_leases
+    WHERE run_id = $1::uuid AND lease_epoch = $2::bigint AND worker_id = $3::uuid
+      AND cancel_reason = 'timeout'
+    RETURNING run_id
+)
+UPDATE runs r
+SET status = 'failed', error_code = 'timeout', error_message = 'the attempt ran past the timeout of its Task', ended_at = now()
+FROM released
+WHERE r.id = released.run_id
+RETURNING r.id
+`
+
+type LeaseEndCancelledParams struct {
+	RunID      uuid.UUID
+	LeaseEpoch int64
+	WorkerID   uuid.UUID
+}
+
+// The lease has a pending cancel: its Run ends as the cancel says, and the worker's call
+// changes nothing else.
+func (q *Queries) LeaseEndCancelled(ctx context.Context, db DBTX, arg LeaseEndCancelledParams) (uuid.UUID, error) {
+	row := db.QueryRow(ctx, leaseEndCancelled, arg.RunID, arg.LeaseEpoch, arg.WorkerID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const leaseFinalizeUnackedCancels = `-- name: LeaseFinalizeUnackedCancels :many
+WITH due AS (
+    SELECT run_id
+    FROM run_leases
+    WHERE cancel_reason IS NOT NULL AND cancel_requested_at <= now() - $1::interval
+    ORDER BY cancel_requested_at
+    LIMIT $2::integer
+    FOR UPDATE SKIP LOCKED
+), released AS (
+    DELETE FROM run_leases l
+    USING due
+    WHERE l.run_id = due.run_id
+    RETURNING l.run_id
+)
+UPDATE runs r
+SET status = 'failed', error_code = 'timeout', error_message = 'the attempt ran past the timeout of its Task', ended_at = now()
+FROM released
+WHERE r.id = released.run_id
+RETURNING r.id
+`
+
+type LeaseFinalizeUnackedCancelsParams struct {
+	Grace     pgtype.Interval
+	BatchSize int32
+}
+
+// At most @batch_size attempts whose worker did not answer their cancel within @grace end
+// their Runs on the server. A late call from the worker gets STALE_LEASE.
+func (q *Queries) LeaseFinalizeUnackedCancels(ctx context.Context, db DBTX, arg LeaseFinalizeUnackedCancelsParams) ([]uuid.UUID, error) {
+	rows, err := db.Query(ctx, leaseFinalizeUnackedCancels, arg.Grace, arg.BatchSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -115,8 +194,40 @@ func (q *Queries) LeaseListNotHeld(ctx context.Context, db DBTX, arg LeaseListNo
 	return items, nil
 }
 
+const leaseListPendingCancels = `-- name: LeaseListPendingCancels :many
+SELECT run_id, lease_epoch
+FROM run_leases
+WHERE worker_id = $1::uuid AND cancel_reason IS NOT NULL
+`
+
+type LeaseListPendingCancelsRow struct {
+	RunID      uuid.UUID
+	LeaseEpoch int64
+}
+
+// The attempts of the worker with a pending cancel, told again on a new stream.
+func (q *Queries) LeaseListPendingCancels(ctx context.Context, db DBTX, workerID uuid.UUID) ([]LeaseListPendingCancelsRow, error) {
+	rows, err := db.Query(ctx, leaseListPendingCancels, workerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []LeaseListPendingCancelsRow{}
+	for rows.Next() {
+		var i LeaseListPendingCancelsRow
+		if err := rows.Scan(&i.RunID, &i.LeaseEpoch); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const leaseLock = `-- name: LeaseLock :one
-SELECT l.retry_step_id, l.retry_count, r.config
+SELECT l.retry_step_id, l.retry_count, l.cancel_reason, r.config
 FROM run_leases l
 JOIN runs r ON r.id = l.run_id
 WHERE l.run_id = $1::uuid AND l.lease_epoch = $2::bigint AND l.worker_id = $3::uuid
@@ -130,17 +241,24 @@ type LeaseLockParams struct {
 }
 
 type LeaseLockRow struct {
-	RetryStepID *string
-	RetryCount  int16
-	Config      json.RawMessage
+	RetryStepID  *string
+	RetryCount   int16
+	CancelReason *string
+	Config       json.RawMessage
 }
 
 // First statement of every worker call on a Run. config is the Task's settings when the
-// Run was created.
+// Run was created. The row lock makes LeaseRequestTimeoutCancels skip the lease, so
+// cancel_reason cannot change before the call commits.
 func (q *Queries) LeaseLock(ctx context.Context, db DBTX, arg LeaseLockParams) (LeaseLockRow, error) {
 	row := db.QueryRow(ctx, leaseLock, arg.RunID, arg.LeaseEpoch, arg.WorkerID)
 	var i LeaseLockRow
-	err := row.Scan(&i.RetryStepID, &i.RetryCount, &i.Config)
+	err := row.Scan(
+		&i.RetryStepID,
+		&i.RetryCount,
+		&i.CancelReason,
+		&i.Config,
+	)
 	return i, err
 }
 
@@ -153,29 +271,46 @@ WITH released AS (
         ORDER BY run_id
         FOR UPDATE
     )
-    RETURNING run_id, project_id, task_id, retry_step_id, retry_count, lost_count
+    RETURNING run_id, project_id, task_id, retry_step_id, retry_count, lost_count, cancel_reason
+), timed_out AS (
+    UPDATE runs
+    SET status = 'failed', error_code = 'timeout', error_message = 'the attempt ran past the timeout of its Task', ended_at = now()
+    FROM released
+    WHERE runs.id = released.run_id AND released.cancel_reason = 'timeout'
+    RETURNING runs.id
+), requeued AS (
+    INSERT INTO run_queue (run_id, project_id, task_id, ready_at, retry_step_id, retry_count, lost_count)
+    SELECT run_id, project_id, task_id, now(), retry_step_id, retry_count, lost_count
+    FROM released
+    WHERE cancel_reason IS NULL
+    RETURNING run_id
 )
-INSERT INTO run_queue (run_id, project_id, task_id, ready_at, retry_step_id, retry_count, lost_count)
-SELECT run_id, project_id, task_id, now(), retry_step_id, retry_count, lost_count
-FROM released
-RETURNING run_id
+SELECT id AS run_id, true AS failed FROM timed_out
+UNION ALL
+SELECT run_id, false AS failed FROM requeued
 `
 
+type LeaseReleaseOfWorkerRow struct {
+	RunID  uuid.UUID
+	Failed bool
+}
+
 // The leases of a worker that deregistered go back to the queue. Not the worker's fault:
-// lost_count stays as it is.
-func (q *Queries) LeaseReleaseOfWorker(ctx context.Context, db DBTX, workerID uuid.UUID) ([]uuid.UUID, error) {
+// lost_count stays as it is. A lease with a pending cancel ends its Run as the cancel
+// says instead. failed is true for a Run that ended.
+func (q *Queries) LeaseReleaseOfWorker(ctx context.Context, db DBTX, workerID uuid.UUID) ([]LeaseReleaseOfWorkerRow, error) {
 	rows, err := db.Query(ctx, leaseReleaseOfWorker, workerID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []uuid.UUID{}
+	items := []LeaseReleaseOfWorkerRow{}
 	for rows.Next() {
-		var run_id uuid.UUID
-		if err := rows.Scan(&run_id); err != nil {
+		var i LeaseReleaseOfWorkerRow
+		if err := rows.Scan(&i.RunID, &i.Failed); err != nil {
 			return nil, err
 		}
-		items = append(items, run_id)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -187,22 +322,30 @@ const leaseReleaseUnknown = `-- name: LeaseReleaseUnknown :many
 WITH unknown AS (
     DELETE FROM run_leases
     WHERE worker_id = $1::uuid AND lease_epoch <> ALL ($2::bigint[])
-    RETURNING run_id, project_id, task_id, retry_step_id, retry_count, lost_count + 1 AS lost_count
+    RETURNING run_id, project_id, task_id, retry_step_id, retry_count, lost_count + 1 AS lost_count, cancel_reason
+), timed_out AS (
+    UPDATE runs
+    SET status = 'failed', error_code = 'timeout', error_message = 'the attempt ran past the timeout of its Task', ended_at = now()
+    FROM unknown
+    WHERE runs.id = unknown.run_id AND unknown.cancel_reason = 'timeout'
+    RETURNING runs.id
 ), failed AS (
     UPDATE runs
     SET status = 'failed', error_code = 'attempt_lost',
         error_message = 'the run was lost too many times before its worker reported a result',
         ended_at = now()
     FROM unknown
-    WHERE runs.id = unknown.run_id AND unknown.lost_count > $3::integer
+    WHERE runs.id = unknown.run_id AND unknown.cancel_reason IS NULL AND unknown.lost_count > $3::integer
     RETURNING runs.id
 ), requeued AS (
     INSERT INTO run_queue (run_id, project_id, task_id, ready_at, retry_step_id, retry_count, lost_count)
     SELECT run_id, project_id, task_id, now(), retry_step_id, retry_count, lost_count
     FROM unknown
-    WHERE lost_count <= $3::integer
+    WHERE cancel_reason IS NULL AND lost_count <= $3::integer
     RETURNING run_id
 )
+SELECT id AS run_id, true AS failed FROM timed_out
+UNION ALL
 SELECT id AS run_id, true AS failed FROM failed
 UNION ALL
 SELECT run_id, false AS failed FROM requeued
@@ -222,7 +365,8 @@ type LeaseReleaseUnknownRow struct {
 // Leases the worker did not report: it dropped the attempt, or never got it, so each
 // counts as lost.
 // lost_count + 1, then back to the queue, or, above @max_lost, the Run fails with
-// attempt_lost. failed is true for a Run that failed.
+// attempt_lost. A lease with a pending cancel ends its Run as the cancel says instead:
+// no handler runs it, so none will answer. failed is true for a Run that ended.
 func (q *Queries) LeaseReleaseUnknown(ctx context.Context, db DBTX, arg LeaseReleaseUnknownParams) ([]LeaseReleaseUnknownRow, error) {
 	rows, err := db.Query(ctx, leaseReleaseUnknown, arg.WorkerID, arg.HeldEpochs, arg.MaxLost)
 	if err != nil {
@@ -243,6 +387,50 @@ func (q *Queries) LeaseReleaseUnknown(ctx context.Context, db DBTX, arg LeaseRel
 	return items, nil
 }
 
+const leaseRequestTimeoutCancels = `-- name: LeaseRequestTimeoutCancels :many
+WITH due AS (
+    SELECT run_id
+    FROM run_leases
+    WHERE timeout_at <= now() AND cancel_reason IS NULL
+    ORDER BY timeout_at
+    LIMIT $1::integer
+    FOR UPDATE SKIP LOCKED
+)
+UPDATE run_leases l
+SET cancel_reason = 'timeout', cancel_requested_at = now()
+FROM due
+WHERE l.run_id = due.run_id
+RETURNING l.run_id, l.lease_epoch, l.worker_id
+`
+
+type LeaseRequestTimeoutCancelsRow struct {
+	RunID      uuid.UUID
+	LeaseEpoch int64
+	WorkerID   uuid.UUID
+}
+
+// At most @batch_size attempts past their timeout get a pending cancel. The worker is
+// told after COMMIT.
+func (q *Queries) LeaseRequestTimeoutCancels(ctx context.Context, db DBTX, batchSize int32) ([]LeaseRequestTimeoutCancelsRow, error) {
+	rows, err := db.Query(ctx, leaseRequestTimeoutCancels, batchSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []LeaseRequestTimeoutCancelsRow{}
+	for rows.Next() {
+		var i LeaseRequestTimeoutCancelsRow
+		if err := rows.Scan(&i.RunID, &i.LeaseEpoch, &i.WorkerID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const leaseRequeueLost = `-- name: LeaseRequeueLost :many
 WITH lost AS (
     DELETE FROM run_leases
@@ -252,22 +440,30 @@ WITH lost AS (
         ORDER BY run_id
         FOR UPDATE
     )
-    RETURNING run_id, project_id, task_id, retry_step_id, retry_count, lost_count + 1 AS lost_count
+    RETURNING run_id, project_id, task_id, retry_step_id, retry_count, lost_count + 1 AS lost_count, cancel_reason
+), timed_out AS (
+    UPDATE runs
+    SET status = 'failed', error_code = 'timeout', error_message = 'the attempt ran past the timeout of its Task', ended_at = now()
+    FROM lost
+    WHERE runs.id = lost.run_id AND lost.cancel_reason = 'timeout'
+    RETURNING runs.id
 ), failed AS (
     UPDATE runs
     SET status = 'failed', error_code = 'attempt_lost',
         error_message = 'the run was lost by too many workers that stopped while running it',
         ended_at = now()
     FROM lost
-    WHERE runs.id = lost.run_id AND lost.lost_count > $2::integer
+    WHERE runs.id = lost.run_id AND lost.cancel_reason IS NULL AND lost.lost_count > $2::integer
     RETURNING runs.id
 ), requeued AS (
     INSERT INTO run_queue (run_id, project_id, task_id, ready_at, retry_step_id, retry_count, lost_count)
     SELECT run_id, project_id, task_id, now(), retry_step_id, retry_count, lost_count
     FROM lost
-    WHERE lost_count <= $2::integer
+    WHERE cancel_reason IS NULL AND lost_count <= $2::integer
     RETURNING run_id
 )
+SELECT id AS run_id, true AS failed FROM timed_out
+UNION ALL
 SELECT id AS run_id, true AS failed FROM failed
 UNION ALL
 SELECT run_id, false AS failed FROM requeued
@@ -284,7 +480,8 @@ type LeaseRequeueLostRow struct {
 }
 
 // The leases of dead workers: lost_count + 1, then back to the queue, or, above
-// @max_lost, the Run fails with attempt_lost. lost is true for a Run that failed.
+// @max_lost, the Run fails with attempt_lost. A lease with a pending cancel ends its Run
+// as the cancel says instead. failed is true for a Run that ended.
 func (q *Queries) LeaseRequeueLost(ctx context.Context, db DBTX, arg LeaseRequeueLostParams) ([]LeaseRequeueLostRow, error) {
 	rows, err := db.Query(ctx, leaseRequeueLost, arg.WorkerIds, arg.MaxLost)
 	if err != nil {

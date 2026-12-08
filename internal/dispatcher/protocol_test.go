@@ -56,9 +56,9 @@ func (f *fakeRunStore) CompleteStep(_ context.Context, params domain.CompleteSte
 	return f.result, f.err
 }
 
-func (f *fakeRunStore) FinishRun(_ context.Context, _ uuid.UUID, _ domain.Lease, end domain.RunEnd) (bool, error) {
+func (f *fakeRunStore) FinishRun(_ context.Context, _ uuid.UUID, _ domain.Lease, end domain.RunEnd) (domain.FinishedRun, error) {
 	f.end = &end
-	return f.ended, f.err
+	return domain.FinishedRun{Ended: f.ended, Status: end.Status}, f.err
 }
 
 // heldStream returns a one-slot stream of workerID that holds lease.
@@ -92,6 +92,7 @@ func TestCompleteStepFreesTheSlotOfARetry(t *testing.T) {
 	}{
 		{name: "a retry ends the attempt", result: domain.StepResult{Retry: &domain.ScheduledRetry{TryCount: 1}}, wantFree: 1},
 		{name: "a stale lease is no longer held", err: domain.ErrStaleLease, wantFree: 1},
+		{name: "a cancelled run ends the attempt", err: domain.ErrRunCancelled, wantFree: 1},
 		{name: "a record keeps it", result: domain.StepResult{Record: domain.StepRecord{StepID: "charge"}}, wantFree: 0},
 		{name: "a failed store keeps it", err: errors.New("timeout"), wantFree: 0},
 	}
@@ -431,4 +432,18 @@ func TestRegisterWithAnUnknownOrRevokedKey(t *testing.T) {
 
 	s.flushKeyUses(context.Background())
 	assert.Empty(t, keys.touched)
+}
+
+func TestCompleteStepOfACancelledRun(t *testing.T) {
+	s := retryService(0, &fakeRunStore{err: domain.ErrRunCancelled})
+
+	_, err := s.CompleteStep(context.Background(), domain.CompleteStepParams{
+		WorkerID: uuid.New(),
+		Lease:    domain.Lease{RunID: uuid.New(), Epoch: 1},
+		StepID:   "charge",
+	})
+
+	var appErr *apperr.Error
+	require.ErrorAs(t, err, &appErr)
+	assert.Equal(t, apperr.CodeRunCancelled, appErr.Code)
 }

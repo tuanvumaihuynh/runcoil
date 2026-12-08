@@ -38,6 +38,17 @@ export function sleepingStepId(run: Run): string | undefined {
     : undefined;
 }
 
+export function wakeText(run: Run, step: Step): "Wakes" | "Woke" | "Wake due" {
+  if (step.id === sleepingStepId(run)) {
+    return "Wakes";
+  }
+
+  const index = run.steps.findIndex((recorded) => recorded.id === step.id);
+  const movedOn = index !== -1 && index < run.steps.length - 1;
+
+  return movedOn || !hasRunEnded(run.status) ? "Woke" : "Wake due";
+}
+
 export function stepState(run: Run, step: Step): { label: string; tone: StatusTone } {
   return step.id === sleepingStepId(run)
     ? { label: "Sleeping", tone: "warning" }

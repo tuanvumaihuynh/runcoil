@@ -53,11 +53,11 @@ func TestSleepEndsTheAttempt(t *testing.T) {
 	f.streams <- st
 
 	var after atomic.Bool
-	startWorker(t, url, waitingHandler(&after))
+	w := startWorker(t, url, waitingHandler(&after))
 	st.send <- assignMsg("run-1", 1, "order", `{}`)
 
 	assert.Equal(t, "cool-off", f.waitSuspend(t))
-	f.noRun(t)
+	f.attemptEnded(t, w, "run-1")
 	assert.False(t, after.Load())
 
 	f.mu.Lock()
@@ -74,12 +74,12 @@ func TestAWokenRunWaitsForItsEvent(t *testing.T) {
 	f.streams <- st
 
 	var after atomic.Bool
-	startWorker(t, url, waitingHandler(&after))
+	w := startWorker(t, url, waitingHandler(&after))
 	slept := &runcoilv1.StepRecord{StepId: "cool-off", Kind: runcoilv1.StepRecord_KIND_SLEEP, WakeAt: timestamppb.Now()}
 	st.send <- assignMsg("run-1", 2, "order", `{}`, slept)
 
 	assert.Equal(t, "settled", f.waitSuspend(t))
-	f.noRun(t)
+	f.attemptEnded(t, w, "run-1")
 
 	f.mu.Lock()
 	defer f.mu.Unlock()

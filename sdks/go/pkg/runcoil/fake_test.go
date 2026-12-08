@@ -282,6 +282,25 @@ func (f *fakeServer) noRun(t *testing.T) {
 	}
 }
 
+// attemptEnded waits until the worker no longer holds the Run's attempt, then checks
+// that the attempt sent no CompleteRun.
+func (f *fakeServer) attemptEnded(t *testing.T, w *Worker, runID string) {
+	t.Helper()
+
+	require.Eventually(t, func() bool {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+
+		_, held := w.attempts[runID]
+		return !held
+	}, 5*time.Second, 5*time.Millisecond, "the attempt did not end")
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	require.Empty(t, f.runs, "a suspended attempt sent CompleteRun")
+}
+
 func assignMsg(runID string, epoch int64, task, input string, steps ...*runcoilv1.StepRecord) *runcoilv1.ListenResponse {
 	return &runcoilv1.ListenResponse{Kind: &runcoilv1.ListenResponse_Assign{Assign: &runcoilv1.Assign{
 		Lease:    &runcoilv1.Lease{RunId: runID, Epoch: epoch},

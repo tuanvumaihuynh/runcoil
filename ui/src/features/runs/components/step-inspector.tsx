@@ -12,6 +12,7 @@ import {
   stepKindLabels,
   stepState,
   timeOfDay,
+  wakeText,
 } from "@/features/runs/run-view";
 import { delaysText, maxAttemptsText } from "@/features/tasks/retry-text";
 import { formatDateTime, formatDuration } from "@/lib/format";
@@ -119,10 +120,9 @@ function StepResult({ run, step }: { run: Run; step: Step }) {
   }
 
   if (step.kind === "sleep" && step.wakeAt !== undefined) {
-    const sleeping = run.waiting?.reason === "sleep" && run.waiting.stepId === step.id;
     return (
       <p className="text-sm">
-        {sleeping ? "Wakes" : "Woke"} at {formatDateTime(step.wakeAt)}
+        {wakeText(run, step)} at {formatDateTime(step.wakeAt)}
       </p>
     );
   }

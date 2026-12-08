@@ -11,6 +11,7 @@ import {
   stepKindLabels,
   stepState,
   stepsSummary,
+  wakeText,
 } from "@/features/runs/run-view";
 
 type Run = components["schemas"]["Run"];
@@ -94,6 +95,26 @@ describe("stepState", () => {
       tone: "warning",
     });
     expect(defaultStepId([wait, step("b")])).toBe("b");
+  });
+});
+
+describe("wakeText", () => {
+  const slept = step("cool-off", { kind: "sleep", wakeAt: "2026-11-16T08:00:10Z" });
+
+  it("says a Run still asleep past its wake time wakes, not woke", () => {
+    expect(
+      wakeText(run({ waiting: { ...sleeping, readyAt: slept.wakeAt! }, steps: [slept] }), slept),
+    ).toBe("Wakes");
+  });
+
+  it("says woke once a later Step is recorded", () => {
+    expect(wakeText(run({ steps: [slept, step("charge")] }), slept)).toBe("Woke");
+  });
+
+  it("does not claim a wake for a Run that ended while it slept", () => {
+    expect(
+      wakeText(run({ status: "failed", endedAt: now.toISOString(), steps: [slept] }), slept),
+    ).toBe("Wake due");
   });
 });
 

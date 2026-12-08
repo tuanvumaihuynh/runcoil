@@ -25,9 +25,10 @@ type Tab = "step" | "input" | "output" | "details";
 type StepInspectorProps = {
   run: Run;
   step: Step | undefined;
+  now: Date;
 };
 
-export function StepInspector({ run, step }: StepInspectorProps) {
+export function StepInspector({ run, step, now }: StepInspectorProps) {
   const [tab, setTab] = useState<Tab>("step");
   // Without a Step there is no Step tab, so a choice made on it falls back to the input.
   const active = tab === "step" && step === undefined ? "input" : tab;
@@ -85,7 +86,7 @@ export function StepInspector({ run, step }: StepInspectorProps) {
         </TabsList>
         {step !== undefined && (
           <TabsContent value="step" className="p-4">
-            <StepResult step={step} />
+            <StepResult step={step} now={now} />
           </TabsContent>
         )}
         <TabsContent value="input" className="p-4">
@@ -108,7 +109,7 @@ export function StepInspector({ run, step }: StepInspectorProps) {
   );
 }
 
-function StepResult({ step }: { step: Step }) {
+function StepResult({ step, now }: { step: Step; now: Date }) {
   if (step.error !== undefined) {
     return (
       <TextView
@@ -119,7 +120,12 @@ function StepResult({ step }: { step: Step }) {
   }
 
   if (step.kind === "sleep" && step.wakeAt !== undefined) {
-    return <p className="text-sm">Wakes at {formatDateTime(step.wakeAt)}</p>;
+    const woke = new Date(step.wakeAt) <= now;
+    return (
+      <p className="text-sm">
+        {woke ? "Woke" : "Wakes"} at {formatDateTime(step.wakeAt)}
+      </p>
+    );
   }
 
   if (step.status === "timed_out") {

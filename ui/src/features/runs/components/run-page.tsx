@@ -174,7 +174,7 @@ export function RunPage({ projectId, runId }: RunPageProps) {
           </div>
         </div>
         <div className="min-w-0 border-t lg:border-t-0 lg:border-l">
-          <StepInspector run={run} step={selected} />
+          <StepInspector run={run} step={selected} now={now} />
         </div>
       </div>
     </div>

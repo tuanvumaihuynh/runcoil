@@ -131,3 +131,18 @@ func TestInvokeTaskTakesADelayUnderAMicrosecondAsNone(t *testing.T) {
 	require.NotNil(t, runStore.invoked[1].Delay)
 	assert.Equal(t, time.Second+time.Microsecond, *runStore.invoked[1].Delay)
 }
+
+func TestInvokeTaskByID(t *testing.T) {
+	runStore := &fakeInvokeStore{runID: uuid.NewV7()}
+	taskID := uuid.NewV7()
+
+	_, err := New(Config{IdempotencyWindow: time.Hour}, runStore).InvokeTask(context.Background(), services.InvokeTaskParams{
+		ProjectID: uuid.NewV7(),
+		TaskID:    &taskID,
+	})
+	require.NoError(t, err)
+
+	require.Len(t, runStore.invoked, 1)
+	assert.Equal(t, &taskID, runStore.invoked[0].TaskID)
+	assert.Empty(t, runStore.invoked[0].App)
+}

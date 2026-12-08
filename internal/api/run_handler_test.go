@@ -30,6 +30,7 @@ type fakeRunService struct {
 	listed     services.ListRunsParams
 	gotProject uuid.UUID
 	gotRun     uuid.UUID
+	invoked    services.InvokeTaskParams
 }
 
 func (f *fakeRunService) ListRuns(_ context.Context, params services.ListRunsParams) (paging.List[domain.RunSummary], error) {
@@ -43,8 +44,9 @@ func (f *fakeRunService) GetRun(_ context.Context, params services.GetRunParams)
 	return f.run, f.err
 }
 
-func (f *fakeRunService) InvokeTask(context.Context, services.InvokeTaskParams) (uuid.UUID, error) {
-	return uuid.Nil(), f.err
+func (f *fakeRunService) InvokeTask(_ context.Context, params services.InvokeTaskParams) (uuid.UUID, error) {
+	f.invoked = params
+	return testRunID, f.err
 }
 
 func testRunSummary() domain.RunSummary {
@@ -182,4 +184,67 @@ func TestGetRunNotFound(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
 	code, _ := decodeError(t, rec)
 	assert.Equal(t, "not_found", code)
+}
+
+var invokePath = "/api/v1/projects/" + testProjectID.String() + "/tasks/019a5b1e-7c2d-7000-8000-4b1d2c3e4f54/invoke"
+
+func TestInvokeTask(t *testing.T) {
+	accountService := &fakeAccountService{user: testUser}
+	runService := &fakeRunService{}
+	h := newTestServer(t, Config{Port: 8080}, testServices{account: accountService, run: runService})
+
+	rec := do(t, h, call{method: http.MethodPost, path: invokePath, token: testToken, body: `{"input":{"orderId": 12345678901234567890},"idempotencyKey":"form-1"}`})
+
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.JSONEq(t, `{"runId":"019a5b1e-7c2d-7000-8000-4b1d2c3e4f55"}`, rec.Body.String())
+	assert.Equal(t, domain.PermissionTasksInvoke, accountService.authorizedPermission)
+
+	taskID := uuid.MustParse("019a5b1e-7c2d-7000-8000-4b1d2c3e4f54")
+	assert.Equal(t, services.InvokeTaskParams{
+		ProjectID:      testProjectID,
+		TaskID:         &taskID,
+		Input:          []byte(`{"orderId":12345678901234567890}`),
+		IdempotencyKey: new("form-1"),
+	}, runService.invoked)
+}
+
+func TestInvokeTaskWithoutInput(t *testing.T) {
+	for _, body := range []string{`{"idempotencyKey":"form-1"}`, `{"input":null,"idempotencyKey":"form-1"}`} {
+		t.Run(body, func(t *testing.T) {
+			runService := &fakeRunService{}
+			h := newTestServer(t, Config{Port: 8080}, testServices{run: runService})
+
+			rec := do(t, h, call{method: http.MethodPost, path: invokePath, token: testToken, body: body})
+
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			assert.Nil(t, runService.invoked.Input)
+		})
+	}
+}
+
+func TestInvokeTaskRefused(t *testing.T) {
+	tests := []struct {
+		name     string
+		body     string
+		err      error
+		wantCode int
+		want     string
+	}{
+		{name: "no idempotency key", body: `{"input":1}`, wantCode: http.StatusBadRequest, want: "invalid_request"},
+		{name: "empty idempotency key", body: `{"idempotencyKey":""}`, wantCode: http.StatusBadRequest, want: "invalid_request"},
+		{name: "unknown field", body: `{"idempotencyKey":"k","delay":"1s"}`, wantCode: http.StatusBadRequest, want: "invalid_request"},
+		{name: "unknown task", body: `{"idempotencyKey":"k"}`, err: apperr.NotFound(apperr.CodeTaskNotFound, "task not found"), wantCode: http.StatusNotFound, want: "task_not_found"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newTestServer(t, Config{Port: 8080}, testServices{run: &fakeRunService{err: tt.err}})
+
+			rec := do(t, h, call{method: http.MethodPost, path: invokePath, token: testToken, body: tt.body})
+
+			require.Equal(t, tt.wantCode, rec.Code, rec.Body.String())
+			code, _ := decodeError(t, rec)
+			assert.Equal(t, tt.want, code)
+		})
+	}
 }

@@ -256,3 +256,40 @@ Task:
     - workers
     - createdAt
     - lastRegisteredAt
+
+InvokeTaskRequest:
+  type: object
+  description: A Run to create.
+  additionalProperties: false
+  properties:
+    input:
+      description: The Run's input, any JSON value, passed to the handler as sent. Absent for no input.
+      x-go-type: json.RawMessage
+      example:
+        orderId: 42
+      x-order: 1
+    idempotencyKey:
+      type: string
+      description: >-
+        Within the server's idempotency window, the same key gives the same Run. The
+        dashboard makes one per form, so a second click makes no second Run.
+      minLength: 1
+      maxLength: 255
+      example: 019a5b1e-7c2d-7000-8000-4b1d2c3e4f60
+      x-order: 2
+  required:
+    - idempotencyKey
+
+InvokedRun:
+  type: object
+  description: The Run an Invoke made.
+  additionalProperties: false
+  properties:
+    runId:
+      type: string
+      format: uuid
+      description: The Run's ID.
+      example: 019a5b1e-7c2d-7000-8000-4b1d2c3e4f50
+      x-order: 1
+  required:
+    - runId

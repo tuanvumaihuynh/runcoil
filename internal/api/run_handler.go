@@ -68,6 +68,25 @@ func (h *runHandler) GetRun(ctx context.Context, req gen.GetRunRequestObject) (g
 	return gen.GetRun200JSONResponse(runToResponse(res)), nil
 }
 
+func (h *runHandler) InvokeTask(ctx context.Context, req gen.InvokeTaskRequestObject) (gen.InvokeTaskResponseObject, error) {
+	taskID := uuid.UUID(req.TaskId)
+	params := services.InvokeTaskParams{
+		ProjectID:      uuid.UUID(req.ProjectId),
+		TaskID:         &taskID,
+		IdempotencyKey: &req.Body.IdempotencyKey,
+	}
+	if req.Body.Input != nil {
+		params.Input = *req.Body.Input
+	}
+
+	runID, err := h.runService.InvokeTask(ctx, params)
+	if err != nil {
+		return nil, fmt.Errorf("invoke task: %w", err)
+	}
+
+	return gen.InvokeTask200JSONResponse{RunId: openapi_types.UUID(runID)}, nil
+}
+
 func runTaskToResponse(run domain.RunSummary) gen.RunTask {
 	return gen.RunTask{Id: openapi_types.UUID(run.TaskID), App: run.TaskApp, Name: run.TaskName}
 }

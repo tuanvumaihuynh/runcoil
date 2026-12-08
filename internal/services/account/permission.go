@@ -17,6 +17,7 @@ var viewerPermissions = []domain.Permission{
 }
 
 var editorPermissions = append(slices.Clone(viewerPermissions),
+	domain.PermissionTasksInvoke,
 	domain.PermissionRunsCancel,
 	domain.PermissionSchedulesWrite,
 )

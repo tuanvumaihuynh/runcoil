@@ -4,16 +4,16 @@
  */
 
 export interface paths {
-    "/auth/login": components["pathItems"]["login"];
+    "/users": components["pathItems"]["users"];
+    "/projects/{projectId}/tasks": components["pathItems"]["tasks"];
     "/me": components["pathItems"]["me"];
     "/projects": components["pathItems"]["projects"];
     "/projects/{projectId}/members": components["pathItems"]["members"];
     "/version": components["pathItems"]["version"];
     "/projects/{projectId}/api-keys": components["pathItems"]["apiKeys"];
-    "/users": components["pathItems"]["users"];
     "/projects/{projectId}/runs": components["pathItems"]["runs"];
+    "/auth/login": components["pathItems"]["login"];
     "/projects/{projectId}/workers": components["pathItems"]["workers"];
-    "/projects/{projectId}/tasks": components["pathItems"]["tasks"];
     "/me/password": components["pathItems"]["mePassword"];
     "/auth/logout": components["pathItems"]["logout"];
     "/projects/{projectId}/tasks/{taskId}": components["pathItems"]["task"];
@@ -21,6 +21,7 @@ export interface paths {
     "/projects/{projectId}/members/{userId}": components["pathItems"]["member"];
     "/projects/{projectId}/runs/{runId}": components["pathItems"]["run"];
     "/users/lookup": components["pathItems"]["usersLookup"];
+    "/projects/{projectId}/tasks/{taskId}/invoke": components["pathItems"]["taskInvoke"];
     "/users/{userId}": components["pathItems"]["user"];
     "/users/{userId}/password": components["pathItems"]["userPassword"];
 }
@@ -80,7 +81,7 @@ export interface components {
          * @example runs:read
          * @enum {string}
          */
-        Permission: "runs:read" | "runs:cancel" | "tasks:read" | "schedules:write" | "workers:read" | "members:read" | "members:write" | "api_keys:read" | "api_keys:write" | "projects:read" | "projects:create" | "users:read" | "users:write";
+        Permission: "runs:read" | "runs:cancel" | "tasks:read" | "tasks:invoke" | "schedules:write" | "workers:read" | "members:read" | "members:write" | "api_keys:read" | "api_keys:write" | "projects:read" | "projects:create" | "users:read" | "users:write";
         /** @description A project the user can open. */
         ProjectAccess: {
             /**
@@ -829,6 +830,30 @@ export interface components {
              * @example 2026-11-16T08:00:00Z
              */
             lastRegisteredAt: string;
+        };
+        /** @description A Run to create. */
+        InvokeTaskRequest: {
+            /**
+             * @description The Run's input, any JSON value, passed to the handler as sent. Absent for no input.
+             * @example {
+             *       "orderId": 42
+             *     }
+             */
+            input?: unknown;
+            /**
+             * @description Within the server's idempotency window, the same key gives the same Run. The dashboard makes one per form, so a second click makes no second Run.
+             * @example 019a5b1e-7c2d-7000-8000-4b1d2c3e4f60
+             */
+            idempotencyKey: string;
+        };
+        /** @description The Run an Invoke made. */
+        InvokedRun: {
+            /**
+             * Format: uuid
+             * @description The Run's ID.
+             * @example 019a5b1e-7c2d-7000-8000-4b1d2c3e4f50
+             */
+            runId: string;
         };
         /** @description The schedule a Task declares, read in UTC. */
         TaskSchedule: {
@@ -1624,6 +1649,31 @@ export interface components {
             patch?: never;
             trace?: never;
         };
+        taskInvoke: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description The project's ID. */
+                    projectId: string;
+                    /** @description The Task's ID. */
+                    taskId: string;
+                };
+                cookie?: never;
+            };
+            get?: never;
+            put?: never;
+            /**
+             * Invoke a Task
+             * @description Creates a Run of the Task with the input, as the client API's Invoke does. A request with an idempotency key already used within the server's idempotency window returns the Run that key made, whatever the rest of the request.
+             */
+            post: operations["invokeTask"];
+            delete?: never;
+            options?: never;
+            head?: never;
+            patch?: never;
+            trace?: never;
+        };
         workers: {
             parameters: {
                 query?: never;
@@ -2301,6 +2351,46 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             /** @description not_found: the project does not exist, the caller is not a member, or the project has no such Task */
             404: components["responses"]["NotFound"];
+        };
+    };
+    invokeTask: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project's ID. */
+                projectId: string;
+                /** @description The Task's ID. */
+                taskId: string;
+            };
+            cookie?: never;
+        };
+        /** @description The Run to create. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InvokeTaskRequest"];
+            };
+        };
+        responses: {
+            /** @description The Run is created, or the idempotency key already made it */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvokedRun"];
+                };
+            };
+            /** @description invalid_request: projectId or taskId is not a UUID, or the body is not valid; input_too_large: the input is over the server's limit */
+            400: components["responses"]["InvalidRequest"];
+            /** @description unauthenticated: no live session */
+            401: components["responses"]["Unauthenticated"];
+            /** @description permission_denied: the caller is a viewer of the project, or the request comes from another origin */
+            403: components["responses"]["PermissionDenied"];
+            /** @description not_found: the project does not exist, or the caller is not a member; task_not_found: the project has no such Task */
+            404: components["responses"]["NotFound"];
+            /** @description payload_too_large: the body is larger than 1 MiB */
+            413: components["responses"]["PayloadTooLarge"];
         };
     };
     listWorkers: {

@@ -54,10 +54,10 @@ func (a *attempt) timeOut() bool {
 		return false
 	}
 
+	// The cause is set before the lock goes, so no one sees timedOut with another cause.
 	a.timedOut = true
-	a.mu.Unlock()
-
 	a.cancel(ErrTimeout)
+	a.mu.Unlock()
 
 	return true
 }
@@ -116,6 +116,22 @@ func (a *attempt) end() bool {
 	a.cancel(nil)
 
 	return unclaimed
+}
+
+// endUnlessTimedOut ends the attempt as end does, unless it timed out: that attempt
+// stays claimable, so its handler can still answer the cancel.
+func (a *attempt) endUnlessTimedOut() {
+	a.mu.Lock()
+	if a.timedOut {
+		a.mu.Unlock()
+		return
+	}
+
+	a.claimed = true
+	a.ended = true
+	a.mu.Unlock()
+
+	a.cancel(nil)
 }
 
 func (a *attempt) lease() *runcoilv1.Lease {
@@ -439,5 +455,5 @@ func (w *Worker) stepCallFailed(a *attempt, logger *slog.Logger, session string,
 		logger.ErrorContext(a.ctx, "step report failed; attempt ended", slog.Any("error", err))
 	}
 
-	a.end()
+	a.endUnlessTimedOut()
 }

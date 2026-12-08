@@ -19,7 +19,7 @@ import {
 } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Textarea } from "@/components/ui/textarea";
-import { invokeBody, invokeTaskSchema, type InvokeTaskValues } from "@/features/tasks/invoke-input";
+import { invokeTaskSchema, type InvokeTaskValues } from "@/features/tasks/invoke-input";
 import { useInvokeTask } from "@/features/tasks/queries";
 import { dismissGuard, scrollableDialogClass } from "@/lib/dialog";
 import { setServerErrors } from "@/lib/form-errors";
@@ -67,11 +67,7 @@ export function InvokeTaskDialog({ projectId, task }: InvokeTaskDialogProps) {
     }
 
     invokeTask.mutate(
-      {
-        params: { path: { projectId, taskId: task.id } },
-        body: { idempotencyKey },
-        bodySerializer: () => invokeBody(input, idempotencyKey),
-      },
+      { projectId, taskId: task.id, inputText: input, idempotencyKey },
       {
         onSuccess: ({ runId }) => {
           close();

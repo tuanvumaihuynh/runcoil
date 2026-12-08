@@ -24,7 +24,7 @@ describe("invokeBody", () => {
     expect(body).not.toContain("12345678901234567000");
   });
 
-  it("sends null as an input", () => {
+  it("sends null, which the server takes as no input", () => {
     expect(invokeBody("null", "k1")).toBe('{"input":null,"idempotencyKey":"k1"}');
   });
 

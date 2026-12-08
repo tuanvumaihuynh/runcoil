@@ -263,7 +263,7 @@ InvokeTaskRequest:
   additionalProperties: false
   properties:
     input:
-      description: The Run's input, any JSON value, passed to the handler as sent. Absent for no input.
+      description: The Run's input, any JSON value, passed to the handler as sent. Absent or null for no input.
       x-go-type: json.RawMessage
       example:
         orderId: 42

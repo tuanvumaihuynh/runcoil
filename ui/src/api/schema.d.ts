@@ -834,7 +834,7 @@ export interface components {
         /** @description A Run to create. */
         InvokeTaskRequest: {
             /**
-             * @description The Run's input, any JSON value, passed to the handler as sent. Absent for no input.
+             * @description The Run's input, any JSON value, passed to the handler as sent. Absent or null for no input.
              * @example {
              *       "orderId": 42
              *     }

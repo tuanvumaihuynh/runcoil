@@ -410,7 +410,7 @@ type Failure struct {
 
 // InvokeTaskRequest A Run to create.
 type InvokeTaskRequest struct {
-	// Input The Run's input, any JSON value, passed to the handler as sent. Absent for no input.
+	// Input The Run's input, any JSON value, passed to the handler as sent. Absent or null for no input.
 	Input *json.RawMessage `json:"input,omitempty"`
 
 	// IdempotencyKey Within the server's idempotency window, the same key gives the same Run. The dashboard makes one per form, so a second click makes no second Run.

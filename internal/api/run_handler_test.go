@@ -193,7 +193,7 @@ func TestInvokeTask(t *testing.T) {
 	runService := &fakeRunService{}
 	h := newTestServer(t, Config{Port: 8080}, testServices{account: accountService, run: runService})
 
-	rec := do(t, h, call{method: http.MethodPost, path: invokePath, token: testToken, body: `{"input":{"orderId": 12345678901234567890},"idempotencyKey":"form-1"}`})
+	rec := do(t, h, call{method: http.MethodPost, path: invokePath, token: testToken, body: `{"input":{"orderId": 12345678901234567890, "to": "a<b>", "a": 1},"idempotencyKey":"form-1"}`})
 
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.JSONEq(t, `{"runId":"019a5b1e-7c2d-7000-8000-4b1d2c3e4f55"}`, rec.Body.String())
@@ -203,7 +203,7 @@ func TestInvokeTask(t *testing.T) {
 	assert.Equal(t, services.InvokeTaskParams{
 		ProjectID:      testProjectID,
 		TaskID:         &taskID,
-		Input:          []byte(`{"orderId":12345678901234567890}`),
+		Input:          []byte(`{"orderId": 12345678901234567890, "to": "a<b>", "a": 1}`),
 		IdempotencyKey: new("form-1"),
 	}, runService.invoked)
 }

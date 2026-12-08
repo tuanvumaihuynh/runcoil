@@ -26,6 +26,8 @@ const (
 const (
 	// ClientServiceInvokeProcedure is the procedure name of the ClientService's Invoke RPC.
 	ClientServiceInvokeProcedure = "/runcoil.v1.ClientService/Invoke"
+	// ClientServiceSendEventProcedure is the procedure name of the ClientService's SendEvent RPC.
+	ClientServiceSendEventProcedure = "/runcoil.v1.ClientService/SendEvent"
 )
 
 var (
@@ -34,6 +36,13 @@ var (
 			StreamType: connect.StreamTypeUnary,
 			Schema:     v1.File_runcoil_v1_client_proto.Services().ByName("ClientService").Methods().ByName("Invoke"),
 			Procedure:  ClientServiceInvokeProcedure,
+		}
+	})
+	clientServiceSendEventSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_runcoil_v1_client_proto.Services().ByName("ClientService").Methods().ByName("SendEvent"),
+			Procedure:  ClientServiceSendEventProcedure,
 		}
 	})
 )
@@ -45,6 +54,9 @@ type ClientServiceClient interface {
 	// request. An unknown Task is NOT_FOUND, input that is not JSON is INVALID_ARGUMENT, and
 	// input over the server's limit is INPUT_TOO_LARGE.
 	Invoke(context.Context, *v1.InvokeRequest) (*v1.InvokeResponse, error)
+	// SendEvent stores an Event, which resumes the Runs waiting on its name and key. The
+	// same idempotency_key returns the same Event.
+	SendEvent(context.Context, *v1.SendEventRequest) (*v1.SendEventResponse, error)
 }
 
 // NewClientServiceClient constructs a client for the runcoil.v1.ClientService service. Multiple
@@ -60,6 +72,9 @@ type ClientServiceHandler interface {
 	// request. An unknown Task is NOT_FOUND, input that is not JSON is INVALID_ARGUMENT, and
 	// input over the server's limit is INPUT_TOO_LARGE.
 	Invoke(context.Context, *v1.InvokeRequest) (*v1.InvokeResponse, error)
+	// SendEvent stores an Event, which resumes the Runs waiting on its name and key. The
+	// same idempotency_key returns the same Event.
+	SendEvent(context.Context, *v1.SendEventRequest) (*v1.SendEventResponse, error)
 }
 
 // RegisterClientServiceHandler registers svc as the runcoil.v1.ClientService implementation on
@@ -68,6 +83,7 @@ func RegisterClientServiceHandler(server *connect.Server, svc ClientServiceHandl
 	adapter := clientServiceHandler{svc: svc}
 	server.Register(
 		connect.Method{Spec: clientServiceInvokeSpec(), Handler: adapter.invoke},
+		connect.Method{Spec: clientServiceSendEventSpec(), Handler: adapter.sendEvent},
 	)
 }
 
@@ -76,6 +92,10 @@ type UnimplementedClientServiceHandler struct{}
 
 func (UnimplementedClientServiceHandler) Invoke(context.Context, *v1.InvokeRequest) (*v1.InvokeResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "runcoil.v1.ClientService.Invoke is not implemented")
+}
+
+func (UnimplementedClientServiceHandler) SendEvent(context.Context, *v1.SendEventRequest) (*v1.SendEventResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "runcoil.v1.ClientService.SendEvent is not implemented")
 }
 
 type clientServiceClient struct {
@@ -90,6 +110,14 @@ func (c *clientServiceClient) Invoke(ctx context.Context, req *v1.InvokeRequest)
 	return &res, nil
 }
 
+func (c *clientServiceClient) SendEvent(ctx context.Context, req *v1.SendEventRequest) (*v1.SendEventResponse, error) {
+	var res v1.SendEventResponse
+	if err := c.client.CallUnary(ctx, clientServiceSendEventSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
 type clientServiceHandler struct{ svc ClientServiceHandler }
 
 func (h clientServiceHandler) invoke(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
@@ -98,6 +126,18 @@ func (h clientServiceHandler) invoke(ctx context.Context, _ connect.Spec, stream
 		return err
 	}
 	res, err := h.svc.Invoke(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h clientServiceHandler) sendEvent(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SendEventRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SendEvent(ctx, &req)
 	if err != nil {
 		return err
 	}

@@ -32,6 +32,12 @@ const (
 	WorkerServiceHeartbeatProcedure = "/runcoil.v1.WorkerService/Heartbeat"
 	// WorkerServiceCompleteStepProcedure is the procedure name of the WorkerService's CompleteStep RPC.
 	WorkerServiceCompleteStepProcedure = "/runcoil.v1.WorkerService/CompleteStep"
+	// WorkerServiceSleepProcedure is the procedure name of the WorkerService's Sleep RPC.
+	WorkerServiceSleepProcedure = "/runcoil.v1.WorkerService/Sleep"
+	// WorkerServiceWaitForEventProcedure is the procedure name of the WorkerService's WaitForEvent RPC.
+	WorkerServiceWaitForEventProcedure = "/runcoil.v1.WorkerService/WaitForEvent"
+	// WorkerServiceSendEventProcedure is the procedure name of the WorkerService's SendEvent RPC.
+	WorkerServiceSendEventProcedure = "/runcoil.v1.WorkerService/SendEvent"
 	// WorkerServiceCompleteRunProcedure is the procedure name of the WorkerService's CompleteRun RPC.
 	WorkerServiceCompleteRunProcedure = "/runcoil.v1.WorkerService/CompleteRun"
 	// WorkerServiceDeregisterProcedure is the procedure name of the WorkerService's Deregister RPC.
@@ -67,6 +73,27 @@ var (
 			Procedure:  WorkerServiceCompleteStepProcedure,
 		}
 	})
+	workerServiceSleepSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_runcoil_v1_worker_proto.Services().ByName("WorkerService").Methods().ByName("Sleep"),
+			Procedure:  WorkerServiceSleepProcedure,
+		}
+	})
+	workerServiceWaitForEventSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_runcoil_v1_worker_proto.Services().ByName("WorkerService").Methods().ByName("WaitForEvent"),
+			Procedure:  WorkerServiceWaitForEventProcedure,
+		}
+	})
+	workerServiceSendEventSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_runcoil_v1_worker_proto.Services().ByName("WorkerService").Methods().ByName("SendEvent"),
+			Procedure:  WorkerServiceSendEventProcedure,
+		}
+	})
 	workerServiceCompleteRunSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
@@ -89,6 +116,9 @@ type WorkerServiceClient interface {
 	Listen(context.Context, *v1.ListenRequest) (WorkerServiceListenClientStream, error)
 	Heartbeat(context.Context, *v1.HeartbeatRequest) (*v1.HeartbeatResponse, error)
 	CompleteStep(context.Context, *v1.CompleteStepRequest) (*v1.CompleteStepResponse, error)
+	Sleep(context.Context, *v1.SleepRequest) (*v1.SleepResponse, error)
+	WaitForEvent(context.Context, *v1.WaitForEventRequest) (*v1.WaitForEventResponse, error)
+	SendEvent(context.Context, *v1.WorkerServiceSendEventRequest) (*v1.WorkerServiceSendEventResponse, error)
 	CompleteRun(context.Context, *v1.CompleteRunRequest) (*v1.CompleteRunResponse, error)
 	Deregister(context.Context, *v1.DeregisterRequest) (*v1.DeregisterResponse, error)
 }
@@ -125,6 +155,9 @@ type WorkerServiceHandler interface {
 	Listen(context.Context, *v1.ListenRequest, WorkerServiceListenServerStream) error
 	Heartbeat(context.Context, *v1.HeartbeatRequest) (*v1.HeartbeatResponse, error)
 	CompleteStep(context.Context, *v1.CompleteStepRequest) (*v1.CompleteStepResponse, error)
+	Sleep(context.Context, *v1.SleepRequest) (*v1.SleepResponse, error)
+	WaitForEvent(context.Context, *v1.WaitForEventRequest) (*v1.WaitForEventResponse, error)
+	SendEvent(context.Context, *v1.WorkerServiceSendEventRequest) (*v1.WorkerServiceSendEventResponse, error)
 	CompleteRun(context.Context, *v1.CompleteRunRequest) (*v1.CompleteRunResponse, error)
 	Deregister(context.Context, *v1.DeregisterRequest) (*v1.DeregisterResponse, error)
 }
@@ -138,6 +171,9 @@ func RegisterWorkerServiceHandler(server *connect.Server, svc WorkerServiceHandl
 		connect.Method{Spec: workerServiceListenSpec(), Handler: adapter.listen},
 		connect.Method{Spec: workerServiceHeartbeatSpec(), Handler: adapter.heartbeat},
 		connect.Method{Spec: workerServiceCompleteStepSpec(), Handler: adapter.completeStep},
+		connect.Method{Spec: workerServiceSleepSpec(), Handler: adapter.sleep},
+		connect.Method{Spec: workerServiceWaitForEventSpec(), Handler: adapter.waitForEvent},
+		connect.Method{Spec: workerServiceSendEventSpec(), Handler: adapter.sendEvent},
 		connect.Method{Spec: workerServiceCompleteRunSpec(), Handler: adapter.completeRun},
 		connect.Method{Spec: workerServiceDeregisterSpec(), Handler: adapter.deregister},
 	)
@@ -175,6 +211,18 @@ func (UnimplementedWorkerServiceHandler) Heartbeat(context.Context, *v1.Heartbea
 
 func (UnimplementedWorkerServiceHandler) CompleteStep(context.Context, *v1.CompleteStepRequest) (*v1.CompleteStepResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "runcoil.v1.WorkerService.CompleteStep is not implemented")
+}
+
+func (UnimplementedWorkerServiceHandler) Sleep(context.Context, *v1.SleepRequest) (*v1.SleepResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "runcoil.v1.WorkerService.Sleep is not implemented")
+}
+
+func (UnimplementedWorkerServiceHandler) WaitForEvent(context.Context, *v1.WaitForEventRequest) (*v1.WaitForEventResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "runcoil.v1.WorkerService.WaitForEvent is not implemented")
+}
+
+func (UnimplementedWorkerServiceHandler) SendEvent(context.Context, *v1.WorkerServiceSendEventRequest) (*v1.WorkerServiceSendEventResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "runcoil.v1.WorkerService.SendEvent is not implemented")
 }
 
 func (UnimplementedWorkerServiceHandler) CompleteRun(context.Context, *v1.CompleteRunRequest) (*v1.CompleteRunResponse, error) {
@@ -216,6 +264,30 @@ func (c *workerServiceClient) Heartbeat(ctx context.Context, req *v1.HeartbeatRe
 func (c *workerServiceClient) CompleteStep(ctx context.Context, req *v1.CompleteStepRequest) (*v1.CompleteStepResponse, error) {
 	var res v1.CompleteStepResponse
 	if err := c.client.CallUnary(ctx, workerServiceCompleteStepSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *workerServiceClient) Sleep(ctx context.Context, req *v1.SleepRequest) (*v1.SleepResponse, error) {
+	var res v1.SleepResponse
+	if err := c.client.CallUnary(ctx, workerServiceSleepSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *workerServiceClient) WaitForEvent(ctx context.Context, req *v1.WaitForEventRequest) (*v1.WaitForEventResponse, error) {
+	var res v1.WaitForEventResponse
+	if err := c.client.CallUnary(ctx, workerServiceWaitForEventSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *workerServiceClient) SendEvent(ctx context.Context, req *v1.WorkerServiceSendEventRequest) (*v1.WorkerServiceSendEventResponse, error) {
+	var res v1.WorkerServiceSendEventResponse
+	if err := c.client.CallUnary(ctx, workerServiceSendEventSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -277,6 +349,42 @@ func (h workerServiceHandler) completeStep(ctx context.Context, _ connect.Spec, 
 		return err
 	}
 	res, err := h.svc.CompleteStep(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h workerServiceHandler) sleep(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SleepRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Sleep(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h workerServiceHandler) waitForEvent(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.WaitForEventRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.WaitForEvent(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h workerServiceHandler) sendEvent(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.WorkerServiceSendEventRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SendEvent(ctx, &req)
 	if err != nil {
 		return err
 	}

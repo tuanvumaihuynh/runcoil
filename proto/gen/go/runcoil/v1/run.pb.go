@@ -9,6 +9,7 @@ package runcoilv1
 import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
+	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
@@ -26,6 +27,9 @@ type StepRecord_Kind int32
 const (
 	StepRecord_KIND_UNSPECIFIED StepRecord_Kind = 0
 	StepRecord_KIND_DO          StepRecord_Kind = 1
+	StepRecord_KIND_SLEEP       StepRecord_Kind = 2
+	StepRecord_KIND_WAIT        StepRecord_Kind = 3
+	StepRecord_KIND_SEND        StepRecord_Kind = 4
 )
 
 // Enum value maps for StepRecord_Kind.
@@ -33,10 +37,16 @@ var (
 	StepRecord_Kind_name = map[int32]string{
 		0: "KIND_UNSPECIFIED",
 		1: "KIND_DO",
+		2: "KIND_SLEEP",
+		3: "KIND_WAIT",
+		4: "KIND_SEND",
 	}
 	StepRecord_Kind_value = map[string]int32{
 		"KIND_UNSPECIFIED": 0,
 		"KIND_DO":          1,
+		"KIND_SLEEP":       2,
+		"KIND_WAIT":        3,
+		"KIND_SEND":        4,
 	}
 )
 
@@ -143,7 +153,9 @@ type StepRecord struct {
 	//
 	//	*StepRecord_Output
 	//	*StepRecord_Failure
-	Result        isStepRecord_Result `protobuf_oneof:"result"`
+	Result        isStepRecord_Result    `protobuf_oneof:"result"`
+	WakeAt        *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=wake_at,json=wakeAt,proto3" json:"wake_at,omitempty"`
+	TimedOut      bool                   `protobuf:"varint,6,opt,name=timed_out,json=timedOut,proto3" json:"timed_out,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -217,11 +229,26 @@ func (x *StepRecord) GetFailure() *Failure {
 	return nil
 }
 
+func (x *StepRecord) GetWakeAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.WakeAt
+	}
+	return nil
+}
+
+func (x *StepRecord) GetTimedOut() bool {
+	if x != nil {
+		return x.TimedOut
+	}
+	return false
+}
+
 type isStepRecord_Result interface {
 	isStepRecord_Result()
 }
 
 type StepRecord_Output struct {
+	// Send: the Event's ID as a JSON string.
 	Output []byte `protobuf:"bytes,3,opt,name=output,proto3,oneof"`
 }
 
@@ -298,16 +325,22 @@ var File_runcoil_v1_run_proto protoreflect.FileDescriptor
 const file_runcoil_v1_run_proto_rawDesc = "" +
 	"\n" +
 	"\x14runcoil/v1/run.proto\x12\n" +
-	"runcoil.v1\"\xd6\x01\n" +
+	"runcoil.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xd6\x02\n" +
 	"\n" +
 	"StepRecord\x12\x17\n" +
 	"\astep_id\x18\x01 \x01(\tR\x06stepId\x12/\n" +
 	"\x04kind\x18\x02 \x01(\x0e2\x1b.runcoil.v1.StepRecord.KindR\x04kind\x12\x18\n" +
 	"\x06output\x18\x03 \x01(\fH\x00R\x06output\x12/\n" +
-	"\afailure\x18\x04 \x01(\v2\x13.runcoil.v1.FailureH\x00R\afailure\")\n" +
+	"\afailure\x18\x04 \x01(\v2\x13.runcoil.v1.FailureH\x00R\afailure\x123\n" +
+	"\awake_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x06wakeAt\x12\x1b\n" +
+	"\ttimed_out\x18\x06 \x01(\bR\btimedOut\"W\n" +
 	"\x04Kind\x12\x14\n" +
 	"\x10KIND_UNSPECIFIED\x10\x00\x12\v\n" +
-	"\aKIND_DO\x10\x01B\b\n" +
+	"\aKIND_DO\x10\x01\x12\x0e\n" +
+	"\n" +
+	"KIND_SLEEP\x10\x02\x12\r\n" +
+	"\tKIND_WAIT\x10\x03\x12\r\n" +
+	"\tKIND_SEND\x10\x04B\b\n" +
 	"\x06result\"\xbb\x02\n" +
 	"\aFailure\x12,\n" +
 	"\x04code\x18\x01 \x01(\x0e2\x18.runcoil.v1.Failure.CodeR\x04code\x12\x18\n" +
@@ -344,20 +377,22 @@ func file_runcoil_v1_run_proto_rawDescGZIP() []byte {
 var file_runcoil_v1_run_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
 var file_runcoil_v1_run_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
 var file_runcoil_v1_run_proto_goTypes = []any{
-	(StepRecord_Kind)(0), // 0: runcoil.v1.StepRecord.Kind
-	(Failure_Code)(0),    // 1: runcoil.v1.Failure.Code
-	(*StepRecord)(nil),   // 2: runcoil.v1.StepRecord
-	(*Failure)(nil),      // 3: runcoil.v1.Failure
+	(StepRecord_Kind)(0),          // 0: runcoil.v1.StepRecord.Kind
+	(Failure_Code)(0),             // 1: runcoil.v1.Failure.Code
+	(*StepRecord)(nil),            // 2: runcoil.v1.StepRecord
+	(*Failure)(nil),               // 3: runcoil.v1.Failure
+	(*timestamppb.Timestamp)(nil), // 4: google.protobuf.Timestamp
 }
 var file_runcoil_v1_run_proto_depIdxs = []int32{
 	0, // 0: runcoil.v1.StepRecord.kind:type_name -> runcoil.v1.StepRecord.Kind
 	3, // 1: runcoil.v1.StepRecord.failure:type_name -> runcoil.v1.Failure
-	1, // 2: runcoil.v1.Failure.code:type_name -> runcoil.v1.Failure.Code
-	3, // [3:3] is the sub-list for method output_type
-	3, // [3:3] is the sub-list for method input_type
-	3, // [3:3] is the sub-list for extension type_name
-	3, // [3:3] is the sub-list for extension extendee
-	0, // [0:3] is the sub-list for field type_name
+	4, // 2: runcoil.v1.StepRecord.wake_at:type_name -> google.protobuf.Timestamp
+	1, // 3: runcoil.v1.Failure.code:type_name -> runcoil.v1.Failure.Code
+	4, // [4:4] is the sub-list for method output_type
+	4, // [4:4] is the sub-list for method input_type
+	4, // [4:4] is the sub-list for extension type_name
+	4, // [4:4] is the sub-list for extension extendee
+	0, // [0:4] is the sub-list for field type_name
 }
 
 func init() { file_runcoil_v1_run_proto_init() }

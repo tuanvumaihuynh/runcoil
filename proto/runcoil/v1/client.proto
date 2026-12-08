@@ -12,6 +12,10 @@ service ClientService {
   // request. An unknown Task is NOT_FOUND, input that is not JSON is INVALID_ARGUMENT, and
   // input over the server's limit is INPUT_TOO_LARGE.
   rpc Invoke(InvokeRequest) returns (InvokeResponse);
+
+  // SendEvent stores an Event, which resumes the Runs waiting on its name and key. The
+  // same idempotency_key returns the same Event.
+  rpc SendEvent(SendEventRequest) returns (SendEventResponse);
 }
 
 message InvokeRequest {
@@ -35,4 +39,19 @@ message InvokeRequest {
 // The Run that Invoke created, or the one an earlier call with the same key created.
 message InvokeResponse {
   string run_id = 1;
+}
+
+message SendEventRequest {
+  string name = 1 [(buf.validate.field).string = {
+    min_len: 1
+    max_bytes: 255
+  }];
+  string key = 2 [(buf.validate.field).string.max_bytes = 1024];
+  // JSON text, passed as is. Empty: null.
+  string data = 3;
+  string idempotency_key = 4 [(buf.validate.field).string.max_bytes = 255];
+}
+
+message SendEventResponse {
+  string event_id = 1;
 }

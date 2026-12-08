@@ -14,6 +14,9 @@ service WorkerService {
   rpc Listen(ListenRequest) returns (stream ListenResponse);
   rpc Heartbeat(HeartbeatRequest) returns (HeartbeatResponse);
   rpc CompleteStep(CompleteStepRequest) returns (CompleteStepResponse);
+  rpc Sleep(SleepRequest) returns (SleepResponse);
+  rpc WaitForEvent(WaitForEventRequest) returns (WaitForEventResponse);
+  rpc SendEvent(WorkerServiceSendEventRequest) returns (WorkerServiceSendEventResponse);
   rpc CompleteRun(CompleteRunRequest) returns (CompleteRunResponse);
   rpc Deregister(DeregisterRequest) returns (DeregisterResponse);
 }
@@ -115,6 +118,62 @@ message CompleteStepResponse {
 message RetryScheduled {
   google.protobuf.Timestamp next_attempt_at = 1;
   uint32 try_count = 2;
+}
+
+message SleepRequest {
+  Lease lease = 1 [(buf.validate.field).required = true];
+  string step_id = 2 [(buf.validate.field).string = {
+    min_len: 1
+    max_bytes: 255
+  }];
+  google.protobuf.Duration duration = 3 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).duration.gte = {}
+  ];
+}
+
+message SleepResponse {}
+
+message WaitForEventRequest {
+  Lease lease = 1 [(buf.validate.field).required = true];
+  string step_id = 2 [(buf.validate.field).string = {
+    min_len: 1
+    max_bytes: 255
+  }];
+  string event_name = 3 [(buf.validate.field).string = {
+    min_len: 1
+    max_bytes: 255
+  }];
+  string event_key = 4 [(buf.validate.field).string = {
+    min_len: 1
+    max_bytes: 1024
+  }];
+  google.protobuf.Duration timeout = 5 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).duration.gt = {}
+  ];
+  // Unset: when the Run was created.
+  google.protobuf.Timestamp since = 6;
+}
+
+message WaitForEventResponse {}
+
+message WorkerServiceSendEventRequest {
+  Lease lease = 1 [(buf.validate.field).required = true];
+  string step_id = 2 [(buf.validate.field).string = {
+    min_len: 1
+    max_bytes: 255
+  }];
+  string event_name = 3 [(buf.validate.field).string = {
+    min_len: 1
+    max_bytes: 255
+  }];
+  string event_key = 4 [(buf.validate.field).string.max_bytes = 1024];
+  bytes payload = 5;
+}
+
+message WorkerServiceSendEventResponse {
+  StepRecord record = 1;
 }
 
 message CompleteRunRequest {

@@ -17,6 +17,10 @@ import (
 // ran. Nothing is reported for such an attempt.
 var errAttemptEnded = errors.New("attempt ended")
 
+// ErrTimeout is the cause of a handler's context cancelled because the attempt ran past
+// the Task's Timeout. Read it with context.Cause.
+var ErrTimeout = errors.New("runcoil: the attempt ran past the task's timeout")
+
 // attempt is one Run attempt that this worker holds, from its Assign until its result is
 // reported or it ends.
 type attempt struct {
@@ -26,15 +30,53 @@ type attempt struct {
 	// logger carries the run_id, task_name and epoch of the attempt.
 	logger *slog.Logger
 
-	// ctx is the handler's context. It is cancelled when the attempt ends.
+	// ctx is the handler's context. It is cancelled when the attempt ends, and with the
+	// cause ErrTimeout when the server cancels it for its timeout.
 	ctx    context.Context
-	cancel context.CancelFunc
+	cancel context.CancelCauseFunc
 
 	mu sync.Mutex
 	// claimed is set by the one caller that sends the result or ends the attempt.
 	claimed bool
 	// ended is set once the attempt is no longer this worker's.
 	ended bool
+	// timedOut is set when the server cancels the attempt for its timeout. The attempt
+	// stays this worker's until it answers with CompleteRun(cancelled).
+	timedOut bool
+}
+
+// timeOut marks the attempt as cancelled for its timeout and cancels its handler's
+// context. It reports false when the attempt had already ended or timed out.
+func (a *attempt) timeOut() bool {
+	a.mu.Lock()
+	if a.ended || a.timedOut {
+		a.mu.Unlock()
+		return false
+	}
+
+	// The cause is set before the lock goes, so no one sees timedOut with another cause.
+	a.timedOut = true
+	a.cancel(ErrTimeout)
+	a.mu.Unlock()
+
+	return true
+}
+
+// isTimedOut reports whether the server cancelled the attempt for its timeout.
+func (a *attempt) isTimedOut() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	return a.timedOut
+}
+
+// mayGoOn reports whether the handler may record more Steps: the attempt is this
+// worker's and was not cancelled.
+func (a *attempt) mayGoOn() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	return !a.ended && !a.timedOut
 }
 
 // claim returns true for the first caller only. That caller sends the attempt's result;
@@ -71,9 +113,25 @@ func (a *attempt) end() bool {
 	a.ended = true
 	a.mu.Unlock()
 
-	a.cancel()
+	a.cancel(nil)
 
 	return unclaimed
+}
+
+// endUnlessTimedOut ends the attempt as end does, unless it timed out: that attempt
+// stays claimable, so its handler can still answer the cancel.
+func (a *attempt) endUnlessTimedOut() {
+	a.mu.Lock()
+	if a.timedOut {
+		a.mu.Unlock()
+		return
+	}
+
+	a.claimed = true
+	a.ended = true
+	a.mu.Unlock()
+
+	a.cancel(nil)
 }
 
 func (a *attempt) lease() *runcoilv1.Lease {
@@ -93,7 +151,7 @@ func (e *panicError) Error() string { return fmt.Sprintf("handler panicked: %v",
 func (w *Worker) execute(a *attempt, t *task, assign *runcoilv1.Assign) {
 	defer w.running.Done()
 	defer w.forget(a)
-	defer a.cancel()
+	defer a.cancel(nil)
 
 	if t == nil {
 		a.logger.WarnContext(a.ctx, "task not registered by this worker; the run fails")
@@ -104,12 +162,14 @@ func (w *Worker) execute(a *attempt, t *task, assign *runcoilv1.Assign) {
 	}
 
 	if !w.takeSlot(a) {
+		w.ackTimeout(a)
 		return
 	}
 	defer func() { <-w.slots }()
 
-	// The slot and the end of the attempt may be ready together, and select picks either.
-	if !a.open() {
+	// The slot and the end or the cancel of the attempt may be ready together, and select
+	// picks either.
+	if w.ackTimeout(a) || !a.open() {
 		return
 	}
 
@@ -117,6 +177,10 @@ func (w *Worker) execute(a *attempt, t *task, assign *runcoilv1.Assign) {
 	startedAt := time.Now()
 
 	out, err := callHandler(a.ctx, t.handler, assign.GetInput())
+	if w.ackTimeout(a) {
+		return
+	}
+
 	if errors.Is(err, errAttemptEnded) {
 		a.logger.DebugContext(a.ctx, "attempt ended while its handler ran; no report")
 		return
@@ -145,6 +209,23 @@ func (w *Worker) execute(a *attempt, t *task, assign *runcoilv1.Assign) {
 	}
 
 	a.logger.LogAttrs(a.ctx, slog.LevelDebug, "run finished", attrs...)
+}
+
+// ackTimeout answers the server's timeout cancel of the attempt with CompleteRun(cancelled)
+// once the handler has stopped, whatever it returned. It reports whether the attempt had
+// timed out.
+func (w *Worker) ackTimeout(a *attempt) bool {
+	if !a.isTimedOut() {
+		return false
+	}
+
+	if w.report(a, &runcoilv1.CompleteRunRequest{
+		Result: &runcoilv1.CompleteRunRequest_Cancelled{Cancelled: &runcoilv1.Cancelled{}},
+	}) {
+		a.logger.InfoContext(a.ctx, "run stopped after its timeout")
+	}
+
+	return true
 }
 
 // takeSlot waits for one of the worker's handler slots. It returns false when the attempt
@@ -275,6 +356,12 @@ func callHandler(ctx context.Context, h Handler, input []byte) (out []byte, err 
 func (w *Worker) recordStep(a *attempt, r runstate.StepReport) (runstate.Record, bool) {
 	logger := a.logger.With(slog.String("step_id", r.StepID))
 
+	// After a timeout cancel the Run fails whatever the Step did, so it is not reported.
+	// The attempt stays open for the answer to the cancel.
+	if a.isTimedOut() {
+		return runstate.Record{}, false
+	}
+
 	session := w.sessionToken()
 	resp, err := w.completeStep(a, r)
 	if err != nil && r.Failure == nil && outputTooLarge(err) {
@@ -293,7 +380,15 @@ func (w *Worker) recordStep(a *attempt, r runstate.StepReport) (runstate.Record,
 	}
 
 	if err != nil {
+		if a.isTimedOut() {
+			return runstate.Record{}, false
+		}
+
 		switch {
+		case errorCode(err) == runcoilv1.ErrorCode_ERROR_CODE_RUN_CANCELLED:
+			// The server ended the Run for its timeout before its cancel reached this worker.
+			a.cancel(ErrTimeout)
+			logger.InfoContext(a.ctx, "step report refused: the run was cancelled; attempt ended")
 		case errorCode(err) == runcoilv1.ErrorCode_ERROR_CODE_STALE_LEASE:
 			logger.InfoContext(a.ctx, "step report refused: lease is stale")
 		case w.endSession(a.ctx, session, err):
@@ -308,7 +403,7 @@ func (w *Worker) recordStep(a *attempt, r runstate.StepReport) (runstate.Record,
 			logger.ErrorContext(a.ctx, "step report failed; attempt ended", slog.Any("error", err))
 		}
 
-		a.end()
+		a.endUnlessTimedOut()
 
 		return runstate.Record{}, false
 	}

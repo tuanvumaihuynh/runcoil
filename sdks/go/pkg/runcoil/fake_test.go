@@ -293,6 +293,13 @@ func leaseLostMsg(runID string, epoch int64) *runcoilv1.ListenResponse {
 	}}}
 }
 
+func timeoutMsg(runID string, epoch int64) *runcoilv1.ListenResponse {
+	return &runcoilv1.ListenResponse{Kind: &runcoilv1.ListenResponse_Cancel{Cancel: &runcoilv1.Cancel{
+		Lease:  &runcoilv1.Lease{RunId: runID, Epoch: epoch},
+		Reason: runcoilv1.Cancel_REASON_TIMEOUT,
+	}}}
+}
+
 // codedError is an error as the server sends it: a Connect code with a Runcoil code.
 func codedError(t *testing.T, code connect.Code, errCode runcoilv1.ErrorCode, msg string) error {
 	t.Helper()

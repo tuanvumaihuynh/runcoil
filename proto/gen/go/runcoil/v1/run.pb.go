@@ -153,11 +153,9 @@ type StepRecord struct {
 	//
 	//	*StepRecord_Output
 	//	*StepRecord_Failure
-	Result isStepRecord_Result `protobuf_oneof:"result"`
-	// Sleep only: when the Run wakes.
-	WakeAt *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=wake_at,json=wakeAt,proto3" json:"wake_at,omitempty"`
-	// Wait only: the timeout passed with no Event. The record has no output.
-	TimedOut      bool `protobuf:"varint,6,opt,name=timed_out,json=timedOut,proto3" json:"timed_out,omitempty"`
+	Result        isStepRecord_Result    `protobuf_oneof:"result"`
+	WakeAt        *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=wake_at,json=wakeAt,proto3" json:"wake_at,omitempty"`
+	TimedOut      bool                   `protobuf:"varint,6,opt,name=timed_out,json=timedOut,proto3" json:"timed_out,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -250,7 +248,7 @@ type isStepRecord_Result interface {
 }
 
 type StepRecord_Output struct {
-	// Do: the return value. Wait: the Event's payload. Send: the Event's ID as a JSON string.
+	// Send: the Event's ID as a JSON string.
 	Output []byte `protobuf:"bytes,3,opt,name=output,proto3,oneof"`
 }
 

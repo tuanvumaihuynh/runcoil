@@ -13,11 +13,8 @@ service ClientService {
   // input over the server's limit is INPUT_TOO_LARGE.
   rpc Invoke(InvokeRequest) returns (InvokeResponse);
 
-  // SendEvent stores an Event. It resolves the waits on its name and key, those already
-  // waiting and those that reach the wait later and look back. A call with an
-  // idempotency_key already used within the server's idempotency window returns the Event
-  // that key made, whatever the rest of the request. Data that is not JSON is
-  // INVALID_ARGUMENT, and data over the server's limit is INPUT_TOO_LARGE.
+  // SendEvent stores an Event, which resumes the Runs waiting on its name and key. The
+  // same idempotency_key returns the same Event.
   rpc SendEvent(SendEventRequest) returns (SendEventResponse);
 }
 
@@ -49,16 +46,12 @@ message SendEventRequest {
     min_len: 1
     max_bytes: 255
   }];
-  // The correlation key that picks the waits for this name. Empty: the Event resolves no wait.
   string key = 2 [(buf.validate.field).string.max_bytes = 1024];
-  // JSON text, passed to the waiting handlers as is, so numbers keep their precision.
-  // Empty: null.
+  // JSON text, passed as is. Empty: null.
   string data = 3;
-  // Optional. Within the server's idempotency window, the same key gives the same Event.
   string idempotency_key = 4 [(buf.validate.field).string.max_bytes = 255];
 }
 
-// The Event that SendEvent stored, or the one an earlier call with the same key stored.
 message SendEventResponse {
   string event_id = 1;
 }

@@ -116,16 +116,8 @@ type WorkerServiceClient interface {
 	Listen(context.Context, *v1.ListenRequest) (WorkerServiceListenClientStream, error)
 	Heartbeat(context.Context, *v1.HeartbeatRequest) (*v1.HeartbeatResponse, error)
 	CompleteStep(context.Context, *v1.CompleteStepRequest) (*v1.CompleteStepResponse, error)
-	// Sleep stores the Step with its wake time and ends the attempt: the worker stops the
-	// handler and frees the slot. The Run is replayed after the wake time.
 	Sleep(context.Context, *v1.SleepRequest) (*v1.SleepResponse, error)
-	// WaitForEvent ends the attempt either way: the worker stops the handler and frees the
-	// slot. An Event already stored since `since` resolves the Step at once and queues the Run;
-	// otherwise the Run waits for the Event or the timeout.
 	WaitForEvent(context.Context, *v1.WaitForEventRequest) (*v1.WaitForEventResponse, error)
-	// SendEvent stores an Event as a Step, and the attempt goes on. On a resend or a replay it
-	// returns the record of the first send, and no second Event exists. Its request and
-	// response carry the service's name, since ClientService has a SendEvent too.
 	SendEvent(context.Context, *v1.WorkerServiceSendEventRequest) (*v1.WorkerServiceSendEventResponse, error)
 	CompleteRun(context.Context, *v1.CompleteRunRequest) (*v1.CompleteRunResponse, error)
 	Deregister(context.Context, *v1.DeregisterRequest) (*v1.DeregisterResponse, error)
@@ -163,16 +155,8 @@ type WorkerServiceHandler interface {
 	Listen(context.Context, *v1.ListenRequest, WorkerServiceListenServerStream) error
 	Heartbeat(context.Context, *v1.HeartbeatRequest) (*v1.HeartbeatResponse, error)
 	CompleteStep(context.Context, *v1.CompleteStepRequest) (*v1.CompleteStepResponse, error)
-	// Sleep stores the Step with its wake time and ends the attempt: the worker stops the
-	// handler and frees the slot. The Run is replayed after the wake time.
 	Sleep(context.Context, *v1.SleepRequest) (*v1.SleepResponse, error)
-	// WaitForEvent ends the attempt either way: the worker stops the handler and frees the
-	// slot. An Event already stored since `since` resolves the Step at once and queues the Run;
-	// otherwise the Run waits for the Event or the timeout.
 	WaitForEvent(context.Context, *v1.WaitForEventRequest) (*v1.WaitForEventResponse, error)
-	// SendEvent stores an Event as a Step, and the attempt goes on. On a resend or a replay it
-	// returns the record of the first send, and no second Event exists. Its request and
-	// response carry the service's name, since ClientService has a SendEvent too.
 	SendEvent(context.Context, *v1.WorkerServiceSendEventRequest) (*v1.WorkerServiceSendEventResponse, error)
 	CompleteRun(context.Context, *v1.CompleteRunRequest) (*v1.CompleteRunResponse, error)
 	Deregister(context.Context, *v1.DeregisterRequest) (*v1.DeregisterResponse, error)

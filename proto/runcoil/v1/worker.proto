@@ -14,16 +14,8 @@ service WorkerService {
   rpc Listen(ListenRequest) returns (stream ListenResponse);
   rpc Heartbeat(HeartbeatRequest) returns (HeartbeatResponse);
   rpc CompleteStep(CompleteStepRequest) returns (CompleteStepResponse);
-  // Sleep stores the Step with its wake time and ends the attempt: the worker stops the
-  // handler and frees the slot. The Run is replayed after the wake time.
   rpc Sleep(SleepRequest) returns (SleepResponse);
-  // WaitForEvent ends the attempt either way: the worker stops the handler and frees the
-  // slot. An Event already stored since `since` resolves the Step at once and queues the Run;
-  // otherwise the Run waits for the Event or the timeout.
   rpc WaitForEvent(WaitForEventRequest) returns (WaitForEventResponse);
-  // SendEvent stores an Event as a Step, and the attempt goes on. On a resend or a replay it
-  // returns the record of the first send, and no second Event exists. Its request and
-  // response carry the service's name, since ClientService has a SendEvent too.
   rpc SendEvent(WorkerServiceSendEventRequest) returns (WorkerServiceSendEventResponse);
   rpc CompleteRun(CompleteRunRequest) returns (CompleteRunResponse);
   rpc Deregister(DeregisterRequest) returns (DeregisterResponse);
@@ -134,7 +126,6 @@ message SleepRequest {
     min_len: 1
     max_bytes: 255
   }];
-  // The server sets the wake time with its own clock.
   google.protobuf.Duration duration = 3 [
     (buf.validate.field).required = true,
     (buf.validate.field).duration.gte = {}
@@ -153,22 +144,18 @@ message WaitForEventRequest {
     min_len: 1
     max_bytes: 255
   }];
-  // The correlation key that picks this Run among the waits for event_name.
   string event_key = 4 [(buf.validate.field).string = {
     min_len: 1
     max_bytes: 1024
   }];
-  // After this the Step resolves with timed_out.
   google.protobuf.Duration timeout = 5 [
     (buf.validate.field).required = true,
     (buf.validate.field).duration.gt = {}
   ];
-  // Only Events stored at or after this time match. Unset: when the Run was created, so an
-  // Event sent at any time after that matches, even long before this call.
+  // Unset: when the Run was created.
   google.protobuf.Timestamp since = 6;
 }
 
-// Empty: the Run waits, or is already queued with its Event.
 message WaitForEventResponse {}
 
 message WorkerServiceSendEventRequest {
@@ -181,13 +168,10 @@ message WorkerServiceSendEventRequest {
     min_len: 1
     max_bytes: 255
   }];
-  // The correlation key for waits. Empty: the Event resolves no wait.
   string event_key = 4 [(buf.validate.field).string.max_bytes = 1024];
-  // JSON. Over the server's limit it is OUTPUT_TOO_LARGE.
   bytes payload = 5;
 }
 
-// The record of the Step, whose output is the Event's ID.
 message WorkerServiceSendEventResponse {
   StepRecord record = 1;
 }

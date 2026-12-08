@@ -16,13 +16,11 @@ message StepRecord {
   string step_id = 1;
   Kind kind = 2;
   oneof result {
-    // Do: the return value. Wait: the Event's payload. Send: the Event's ID as a JSON string.
+    // Send: the Event's ID as a JSON string.
     bytes output = 3;
     Failure failure = 4;
   }
-  // Sleep only: when the Run wakes.
   google.protobuf.Timestamp wake_at = 5;
-  // Wait only: the timeout passed with no Event. The record has no output.
   bool timed_out = 6;
 }
 

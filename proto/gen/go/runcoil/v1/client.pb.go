@@ -151,12 +151,9 @@ func (x *InvokeResponse) GetRunId() string {
 type SendEventRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// The correlation key that picks the waits for this name. Empty: the Event resolves no wait.
-	Key string `protobuf:"bytes,2,opt,name=key,proto3" json:"key,omitempty"`
-	// JSON text, passed to the waiting handlers as is, so numbers keep their precision.
-	// Empty: null.
-	Data string `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`
-	// Optional. Within the server's idempotency window, the same key gives the same Event.
+	Key   string                 `protobuf:"bytes,2,opt,name=key,proto3" json:"key,omitempty"`
+	// JSON text, passed as is. Empty: null.
+	Data           string `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`
 	IdempotencyKey string `protobuf:"bytes,4,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
@@ -220,7 +217,6 @@ func (x *SendEventRequest) GetIdempotencyKey() string {
 	return ""
 }
 
-// The Event that SendEvent stored, or the one an earlier call with the same key stored.
 type SendEventResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	EventId       string                 `protobuf:"bytes,1,opt,name=event_id,json=eventId,proto3" json:"event_id,omitempty"`

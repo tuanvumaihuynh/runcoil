@@ -59,10 +59,16 @@ message Assign {
   google.protobuf.Timestamp created_at = 5;
 }
 
+// Cancel tells the worker to stop a handler. After TIMEOUT the worker answers with
+// CompleteRun(cancelled); any other call on the lease also ends the Run, and after a grace
+// period with no call the server ends the Run itself.
 message Cancel {
   enum Reason {
     REASON_UNSPECIFIED = 0;
+    // This worker no longer holds the lease. Its result will not be accepted.
     REASON_LEASE_LOST = 1;
+    // The attempt ran past the Task's timeout. The Run fails with TIMEOUT.
+    REASON_TIMEOUT = 2;
   }
 
   Lease lease = 1;
@@ -117,8 +123,12 @@ message CompleteRunRequest {
     option (buf.validate.oneof).required = true;
     bytes output = 2;
     RunError error = 3;
+    // The handler stopped after a Cancel.
+    Cancelled cancelled = 4;
   }
 }
+
+message Cancelled {}
 
 message RunError {
   ErrorKind kind = 1;

@@ -83,7 +83,10 @@ type TaskDefinition struct {
 	// Only for the first start. Unset: no deadline.
 	StartDeadline *durationpb.Duration `protobuf:"bytes,3,opt,name=start_deadline,json=startDeadline,proto3" json:"start_deadline,omitempty"`
 	// Unset: the Task has no schedule, and an earlier one is removed.
-	Schedule      *Schedule `protobuf:"bytes,4,opt,name=schedule,proto3" json:"schedule,omitempty"`
+	Schedule *Schedule `protobuf:"bytes,4,opt,name=schedule,proto3" json:"schedule,omitempty"`
+	// How long one attempt may run. Past it the server cancels the attempt and the Run
+	// fails with TIMEOUT. Unset: no timeout.
+	Timeout       *durationpb.Duration `protobuf:"bytes,5,opt,name=timeout,proto3" json:"timeout,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -142,6 +145,13 @@ func (x *TaskDefinition) GetStartDeadline() *durationpb.Duration {
 func (x *TaskDefinition) GetSchedule() *Schedule {
 	if x != nil {
 		return x.Schedule
+	}
+	return nil
+}
+
+func (x *TaskDefinition) GetTimeout() *durationpb.Duration {
+	if x != nil {
+		return x.Timeout
 	}
 	return nil
 }
@@ -259,13 +269,14 @@ var File_runcoil_v1_task_proto protoreflect.FileDescriptor
 const file_runcoil_v1_task_proto_rawDesc = "" +
 	"\n" +
 	"\x15runcoil/v1/task.proto\x12\n" +
-	"runcoil.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1egoogle/protobuf/duration.proto\"\xd3\x01\n" +
+	"runcoil.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1egoogle/protobuf/duration.proto\"\x88\x02\n" +
 	"\x0eTaskDefinition\x12\x1e\n" +
 	"\x04name\x18\x01 \x01(\tB\n" +
 	"\xbaH\ar\x05\x10\x01(\xff\x01R\x04name\x12-\n" +
 	"\x05retry\x18\x02 \x01(\v2\x17.runcoil.v1.RetryPolicyR\x05retry\x12@\n" +
 	"\x0estart_deadline\x18\x03 \x01(\v2\x19.google.protobuf.DurationR\rstartDeadline\x120\n" +
-	"\bschedule\x18\x04 \x01(\v2\x14.runcoil.v1.ScheduleR\bschedule\"c\n" +
+	"\bschedule\x18\x04 \x01(\v2\x14.runcoil.v1.ScheduleR\bschedule\x123\n" +
+	"\atimeout\x18\x05 \x01(\v2\x19.google.protobuf.DurationR\atimeout\"c\n" +
 	"\vRetryPolicy\x12!\n" +
 	"\fmax_attempts\x18\x01 \x01(\rR\vmaxAttempts\x121\n" +
 	"\x06delays\x18\x02 \x03(\v2\x19.google.protobuf.DurationR\x06delays\"S\n" +
@@ -305,13 +316,14 @@ var file_runcoil_v1_task_proto_depIdxs = []int32{
 	2, // 0: runcoil.v1.TaskDefinition.retry:type_name -> runcoil.v1.RetryPolicy
 	4, // 1: runcoil.v1.TaskDefinition.start_deadline:type_name -> google.protobuf.Duration
 	3, // 2: runcoil.v1.TaskDefinition.schedule:type_name -> runcoil.v1.Schedule
-	4, // 3: runcoil.v1.RetryPolicy.delays:type_name -> google.protobuf.Duration
-	0, // 4: runcoil.v1.Schedule.overlap:type_name -> runcoil.v1.OverlapPolicy
-	5, // [5:5] is the sub-list for method output_type
-	5, // [5:5] is the sub-list for method input_type
-	5, // [5:5] is the sub-list for extension type_name
-	5, // [5:5] is the sub-list for extension extendee
-	0, // [0:5] is the sub-list for field type_name
+	4, // 3: runcoil.v1.TaskDefinition.timeout:type_name -> google.protobuf.Duration
+	4, // 4: runcoil.v1.RetryPolicy.delays:type_name -> google.protobuf.Duration
+	0, // 5: runcoil.v1.Schedule.overlap:type_name -> runcoil.v1.OverlapPolicy
+	6, // [6:6] is the sub-list for method output_type
+	6, // [6:6] is the sub-list for method input_type
+	6, // [6:6] is the sub-list for extension type_name
+	6, // [6:6] is the sub-list for extension extendee
+	0, // [0:6] is the sub-list for field type_name
 }
 
 func init() { file_runcoil_v1_task_proto_init() }

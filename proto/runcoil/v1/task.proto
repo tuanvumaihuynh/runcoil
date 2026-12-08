@@ -15,6 +15,9 @@ message TaskDefinition {
   google.protobuf.Duration start_deadline = 3;
   // Unset: the Task has no schedule, and an earlier one is removed.
   Schedule schedule = 4;
+  // How long one attempt may run. Past it the server cancels the attempt and the Run
+  // fails with TIMEOUT. Unset: no timeout.
+  google.protobuf.Duration timeout = 5;
 }
 
 message RetryPolicy {

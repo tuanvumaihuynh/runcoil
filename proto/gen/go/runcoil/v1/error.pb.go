@@ -31,6 +31,8 @@ const (
 	ErrorCode_ERROR_CODE_STALE_LEASE          ErrorCode = 4
 	ErrorCode_ERROR_CODE_OUTPUT_TOO_LARGE     ErrorCode = 5
 	ErrorCode_ERROR_CODE_INPUT_TOO_LARGE      ErrorCode = 6
+	// The Run was cancelled, so the call made no change; the worker stops the handler.
+	ErrorCode_ERROR_CODE_RUN_CANCELLED ErrorCode = 7
 )
 
 // Enum value maps for ErrorCode.
@@ -43,6 +45,7 @@ var (
 		4: "ERROR_CODE_STALE_LEASE",
 		5: "ERROR_CODE_OUTPUT_TOO_LARGE",
 		6: "ERROR_CODE_INPUT_TOO_LARGE",
+		7: "ERROR_CODE_RUN_CANCELLED",
 	}
 	ErrorCode_value = map[string]int32{
 		"ERROR_CODE_UNSPECIFIED":          0,
@@ -52,6 +55,7 @@ var (
 		"ERROR_CODE_STALE_LEASE":          4,
 		"ERROR_CODE_OUTPUT_TOO_LARGE":     5,
 		"ERROR_CODE_INPUT_TOO_LARGE":      6,
+		"ERROR_CODE_RUN_CANCELLED":        7,
 	}
 )
 
@@ -142,7 +146,7 @@ const file_runcoil_v1_error_proto_rawDesc = "" +
 	"runcoil.v1\"U\n" +
 	"\vErrorDetail\x12)\n" +
 	"\x04code\x18\x01 \x01(\x0e2\x15.runcoil.v1.ErrorCodeR\x04code\x12\x1b\n" +
-	"\ttask_name\x18\x02 \x01(\tR\btaskName*\xe9\x01\n" +
+	"\ttask_name\x18\x02 \x01(\tR\btaskName*\x87\x02\n" +
 	"\tErrorCode\x12\x1a\n" +
 	"\x16ERROR_CODE_UNSPECIFIED\x10\x00\x12\x1e\n" +
 	"\x1aERROR_CODE_INVALID_REQUEST\x10\x01\x12\x1e\n" +
@@ -150,7 +154,8 @@ const file_runcoil_v1_error_proto_rawDesc = "" +
 	"\x1fERROR_CODE_INVALID_REGISTRATION\x10\x03\x12\x1a\n" +
 	"\x16ERROR_CODE_STALE_LEASE\x10\x04\x12\x1f\n" +
 	"\x1bERROR_CODE_OUTPUT_TOO_LARGE\x10\x05\x12\x1e\n" +
-	"\x1aERROR_CODE_INPUT_TOO_LARGE\x10\x06B\xa3\x01\n" +
+	"\x1aERROR_CODE_INPUT_TOO_LARGE\x10\x06\x12\x1c\n" +
+	"\x18ERROR_CODE_RUN_CANCELLED\x10\aB\xa3\x01\n" +
 	"\x0ecom.runcoil.v1B\n" +
 	"ErrorProtoP\x01Z<github.com/runcoil/runcoil/proto/gen/go/runcoil/v1;runcoilv1\xa2\x02\x03RXX\xaa\x02\n" +
 	"Runcoil.V1\xca\x02\n" +

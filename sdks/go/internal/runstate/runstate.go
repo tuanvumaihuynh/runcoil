@@ -25,8 +25,8 @@ type State struct {
 	TaskName string
 	Logger   *slog.Logger
 
-	// Open reports whether the attempt still belongs to this worker. It turns false once
-	// the server has taken the attempt back, or the worker has given it up.
+	// Open reports whether the handler may go on recording Steps. It turns false once the
+	// server has taken the attempt back or cancelled it, or the worker has given it up.
 	Open func() bool
 
 	// Report sends the outcome of one Step to the server and waits for its answer. It

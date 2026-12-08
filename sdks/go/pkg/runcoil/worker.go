@@ -104,6 +104,7 @@ type TaskOption func(*taskCfg)
 type taskCfg struct {
 	retry         *retry.Policy
 	startDeadline *time.Duration
+	timeout       *time.Duration
 	schedule      *schedule
 	// crons counts the Cron options, so a second one is refused.
 	crons int
@@ -126,6 +127,10 @@ func (c *taskCfg) validate() error {
 
 	if c.startDeadline != nil && *c.startDeadline <= 0 {
 		return fmt.Errorf("start deadline must be greater than 0, got %s", *c.startDeadline)
+	}
+
+	if c.timeout != nil && *c.timeout < time.Millisecond {
+		return fmt.Errorf("timeout must be at least 1ms, got %s", *c.timeout)
 	}
 
 	if c.crons > 1 {
@@ -152,6 +157,16 @@ func Retry(p retry.Policy) TaskOption {
 // takes.
 func StartDeadline(d time.Duration) TaskOption {
 	return func(c *taskCfg) { c.startDeadline = &d }
+}
+
+// Timeout bounds each attempt of a Run of the Task to d, which must be at least 1ms.
+// Past it the server cancels the attempt: the handler's context is cancelled with the
+// cause ErrTimeout, no Step after that is recorded, and the Run fails with the code
+// timeout once the handler returns, or after the server's grace period if it does not.
+// A Run is not retried after a timeout. The server keeps the timeout of a Run from when
+// the Run was created. Without Timeout an attempt runs as long as it takes.
+func Timeout(d time.Duration) TaskOption {
+	return func(c *taskCfg) { c.timeout = &d }
 }
 
 // CronOption configures the schedule that Cron sets.

@@ -2,18 +2,28 @@ syntax = "proto3";
 
 package runcoil.v1;
 
+import "google/protobuf/timestamp.proto";
+
 message StepRecord {
   enum Kind {
     KIND_UNSPECIFIED = 0;
     KIND_DO = 1;
+    KIND_SLEEP = 2;
+    KIND_WAIT = 3;
+    KIND_SEND = 4;
   }
 
   string step_id = 1;
   Kind kind = 2;
   oneof result {
+    // Do: the return value. Wait: the Event's payload. Send: the Event's ID as a JSON string.
     bytes output = 3;
     Failure failure = 4;
   }
+  // Sleep only: when the Run wakes.
+  google.protobuf.Timestamp wake_at = 5;
+  // Wait only: the timeout passed with no Event. The record has no output.
+  bool timed_out = 6;
 }
 
 message Failure {

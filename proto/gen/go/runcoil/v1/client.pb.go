@@ -148,6 +148,123 @@ func (x *InvokeResponse) GetRunId() string {
 	return ""
 }
 
+type SendEventRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// The correlation key that picks the waits for this name. Empty: the Event resolves no wait.
+	Key string `protobuf:"bytes,2,opt,name=key,proto3" json:"key,omitempty"`
+	// JSON text, passed to the waiting handlers as is, so numbers keep their precision.
+	// Empty: null.
+	Data string `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`
+	// Optional. Within the server's idempotency window, the same key gives the same Event.
+	IdempotencyKey string `protobuf:"bytes,4,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *SendEventRequest) Reset() {
+	*x = SendEventRequest{}
+	mi := &file_runcoil_v1_client_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SendEventRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SendEventRequest) ProtoMessage() {}
+
+func (x *SendEventRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_runcoil_v1_client_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SendEventRequest.ProtoReflect.Descriptor instead.
+func (*SendEventRequest) Descriptor() ([]byte, []int) {
+	return file_runcoil_v1_client_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *SendEventRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *SendEventRequest) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *SendEventRequest) GetData() string {
+	if x != nil {
+		return x.Data
+	}
+	return ""
+}
+
+func (x *SendEventRequest) GetIdempotencyKey() string {
+	if x != nil {
+		return x.IdempotencyKey
+	}
+	return ""
+}
+
+// The Event that SendEvent stored, or the one an earlier call with the same key stored.
+type SendEventResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	EventId       string                 `protobuf:"bytes,1,opt,name=event_id,json=eventId,proto3" json:"event_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SendEventResponse) Reset() {
+	*x = SendEventResponse{}
+	mi := &file_runcoil_v1_client_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SendEventResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SendEventResponse) ProtoMessage() {}
+
+func (x *SendEventResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_runcoil_v1_client_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SendEventResponse.ProtoReflect.Descriptor instead.
+func (*SendEventResponse) Descriptor() ([]byte, []int) {
+	return file_runcoil_v1_client_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *SendEventResponse) GetEventId() string {
+	if x != nil {
+		return x.EventId
+	}
+	return ""
+}
+
 var File_runcoil_v1_client_proto protoreflect.FileDescriptor
 
 const file_runcoil_v1_client_proto_rawDesc = "" +
@@ -163,9 +280,18 @@ const file_runcoil_v1_client_proto_rawDesc = "" +
 	"\x0fidempotency_key\x18\x04 \x01(\tB\b\xbaH\x05r\x03(\xff\x01R\x0eidempotencyKey\x129\n" +
 	"\x05delay\x18\x05 \x01(\v2\x19.google.protobuf.DurationB\b\xbaH\x05\xaa\x01\x022\x00R\x05delay\"'\n" +
 	"\x0eInvokeResponse\x12\x15\n" +
-	"\x06run_id\x18\x01 \x01(\tR\x05runId2P\n" +
+	"\x06run_id\x18\x01 \x01(\tR\x05runId\"\x95\x01\n" +
+	"\x10SendEventRequest\x12\x1e\n" +
+	"\x04name\x18\x01 \x01(\tB\n" +
+	"\xbaH\ar\x05\x10\x01(\xff\x01R\x04name\x12\x1a\n" +
+	"\x03key\x18\x02 \x01(\tB\b\xbaH\x05r\x03(\x80\bR\x03key\x12\x12\n" +
+	"\x04data\x18\x03 \x01(\tR\x04data\x121\n" +
+	"\x0fidempotency_key\x18\x04 \x01(\tB\b\xbaH\x05r\x03(\xff\x01R\x0eidempotencyKey\".\n" +
+	"\x11SendEventResponse\x12\x19\n" +
+	"\bevent_id\x18\x01 \x01(\tR\aeventId2\x9a\x01\n" +
 	"\rClientService\x12?\n" +
-	"\x06Invoke\x12\x19.runcoil.v1.InvokeRequest\x1a\x1a.runcoil.v1.InvokeResponseB\xa4\x01\n" +
+	"\x06Invoke\x12\x19.runcoil.v1.InvokeRequest\x1a\x1a.runcoil.v1.InvokeResponse\x12H\n" +
+	"\tSendEvent\x12\x1c.runcoil.v1.SendEventRequest\x1a\x1d.runcoil.v1.SendEventResponseB\xa4\x01\n" +
 	"\x0ecom.runcoil.v1B\vClientProtoP\x01Z<github.com/runcoil/runcoil/proto/gen/go/runcoil/v1;runcoilv1\xa2\x02\x03RXX\xaa\x02\n" +
 	"Runcoil.V1\xca\x02\n" +
 	"Runcoil\\V1\xe2\x02\x16Runcoil\\V1\\GPBMetadata\xea\x02\vRuncoil::V1b\x06proto3"
@@ -182,18 +308,22 @@ func file_runcoil_v1_client_proto_rawDescGZIP() []byte {
 	return file_runcoil_v1_client_proto_rawDescData
 }
 
-var file_runcoil_v1_client_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
+var file_runcoil_v1_client_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
 var file_runcoil_v1_client_proto_goTypes = []any{
 	(*InvokeRequest)(nil),       // 0: runcoil.v1.InvokeRequest
 	(*InvokeResponse)(nil),      // 1: runcoil.v1.InvokeResponse
-	(*durationpb.Duration)(nil), // 2: google.protobuf.Duration
+	(*SendEventRequest)(nil),    // 2: runcoil.v1.SendEventRequest
+	(*SendEventResponse)(nil),   // 3: runcoil.v1.SendEventResponse
+	(*durationpb.Duration)(nil), // 4: google.protobuf.Duration
 }
 var file_runcoil_v1_client_proto_depIdxs = []int32{
-	2, // 0: runcoil.v1.InvokeRequest.delay:type_name -> google.protobuf.Duration
+	4, // 0: runcoil.v1.InvokeRequest.delay:type_name -> google.protobuf.Duration
 	0, // 1: runcoil.v1.ClientService.Invoke:input_type -> runcoil.v1.InvokeRequest
-	1, // 2: runcoil.v1.ClientService.Invoke:output_type -> runcoil.v1.InvokeResponse
-	2, // [2:3] is the sub-list for method output_type
-	1, // [1:2] is the sub-list for method input_type
+	2, // 2: runcoil.v1.ClientService.SendEvent:input_type -> runcoil.v1.SendEventRequest
+	1, // 3: runcoil.v1.ClientService.Invoke:output_type -> runcoil.v1.InvokeResponse
+	3, // 4: runcoil.v1.ClientService.SendEvent:output_type -> runcoil.v1.SendEventResponse
+	3, // [3:5] is the sub-list for method output_type
+	1, // [1:3] is the sub-list for method input_type
 	1, // [1:1] is the sub-list for extension type_name
 	1, // [1:1] is the sub-list for extension extendee
 	0, // [0:1] is the sub-list for field type_name
@@ -210,7 +340,7 @@ func file_runcoil_v1_client_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_runcoil_v1_client_proto_rawDesc), len(file_runcoil_v1_client_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   2,
+			NumMessages:   4,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

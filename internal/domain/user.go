@@ -34,6 +34,7 @@ const (
 	PermissionRunsRead       Permission = "runs:read"
 	PermissionRunsCancel     Permission = "runs:cancel"
 	PermissionTasksRead      Permission = "tasks:read"
+	PermissionTasksInvoke    Permission = "tasks:invoke"
 	PermissionSchedulesWrite Permission = "schedules:write"
 	PermissionWorkersRead    Permission = "workers:read"
 	PermissionMembersRead    Permission = "members:read"
@@ -51,6 +52,7 @@ var Permissions = []Permission{
 	PermissionRunsRead,
 	PermissionRunsCancel,
 	PermissionTasksRead,
+	PermissionTasksInvoke,
 	PermissionSchedulesWrite,
 	PermissionWorkersRead,
 	PermissionMembersRead,

@@ -18,10 +18,14 @@ const runCreateInvoked = `-- name: RunCreateInvoked :one
 WITH t AS (
     SELECT id, project_id, retry_policy, timeout, start_deadline
     FROM tasks
-    WHERE project_id = $1::uuid AND app = $2::text AND name = $3::text
+    WHERE project_id = $1::uuid
+      AND CASE WHEN $2::uuid IS NULL
+               THEN app = $3::text AND name = $4::text
+               ELSE id = $2::uuid
+          END
 ), created AS (
     INSERT INTO runs (id, created_at, project_id, task_id, source, status, input, config)
-    SELECT $4::uuid, now(), t.project_id, t.id, 'invoke', 'queued', $5::bytea,
+    SELECT $5::uuid, now(), t.project_id, t.id, 'invoke', 'queued', $6::bytea,
            jsonb_build_object('retry', t.retry_policy, 'timeout', t.timeout)
     FROM t
     RETURNING id, project_id, task_id
@@ -29,14 +33,14 @@ WITH t AS (
     INSERT INTO run_queue (run_id, project_id, task_id, ready_at, start_deadline_at)
     SELECT c.id, c.project_id, c.task_id, now(), now() + t.start_deadline
     FROM created c, t
-    WHERE $6::interval IS NULL
+    WHERE $7::interval IS NULL
     RETURNING run_id
 ), delayed AS (
     INSERT INTO run_delayed (run_id, project_id, task_id, ready_at, start_deadline_at)
-    SELECT c.id, c.project_id, c.task_id, now() + $6::interval,
-           now() + $6::interval + t.start_deadline
+    SELECT c.id, c.project_id, c.task_id, now() + $7::interval,
+           now() + $7::interval + t.start_deadline
     FROM created c, t
-    WHERE $6::interval IS NOT NULL
+    WHERE $7::interval IS NOT NULL
     RETURNING run_id
 )
 SELECT id FROM created
@@ -44,6 +48,7 @@ SELECT id FROM created
 
 type RunCreateInvokedParams struct {
 	ProjectID uuid.UUID
+	TaskID    *uuid.UUID
 	App       string
 	Name      string
 	ID        uuid.UUID
@@ -51,13 +56,15 @@ type RunCreateInvokedParams struct {
 	Delay     pgtype.Interval
 }
 
-// One Run of the Task named by @app and @name in the project, with @input. With no
-// @delay it is queued at once; with one it waits in run_delayed. config keeps the Task's
-// retry policy and timeout, and the queue row its start deadline, counted from when the
-// Run is ready. No row: the project has no such Task.
+// One Run of the Task with the ID @task_id, or with no @task_id the Task named by @app and
+// @name, in the project, with @input. With no @delay it is queued at once; with one it
+// waits in run_delayed. config keeps the Task's retry policy and timeout, and the queue
+// row its start deadline, counted from when the Run is ready. No row: the project has no
+// such Task.
 func (q *Queries) RunCreateInvoked(ctx context.Context, db DBTX, arg RunCreateInvokedParams) (uuid.UUID, error) {
 	row := db.QueryRow(ctx, runCreateInvoked,
 		arg.ProjectID,
+		arg.TaskID,
 		arg.App,
 		arg.Name,
 		arg.ID,

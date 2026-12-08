@@ -8,7 +8,8 @@ export const Route = createFileRoute("/_app/projects/$projectId/tasks/$taskId")(
 });
 
 function TaskRoute() {
-  const { projectId, taskId } = Route.useParams();
+  const { taskId } = Route.useParams();
+  const { project } = Route.useRouteContext();
 
-  return <TaskPage projectId={projectId} taskId={taskId} />;
+  return <TaskPage project={project} taskId={taskId} />;
 }

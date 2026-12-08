@@ -44,6 +44,7 @@ func (s *Service) InvokeTask(ctx context.Context, params services.InvokeTaskPara
 	runID, err := s.runStore.InvokeTask(ctx, store.InvokeTaskParams{
 		ID:             uuid.NewV7(),
 		ProjectID:      params.ProjectID,
+		TaskID:         params.TaskID,
 		App:            params.App,
 		Task:           params.Task,
 		Input:          input,

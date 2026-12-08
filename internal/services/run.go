@@ -29,10 +29,12 @@ type GetRunParams struct {
 	RunID     uuid.UUID
 }
 
-// InvokeTaskParams asks for a new Run of the Task named by App and Task in a project.
-// Input is JSON text, or empty for no input. IdempotencyKey and Delay are optional.
+// InvokeTaskParams asks for a new Run of the Task with the ID TaskID, or with no TaskID
+// the Task named by App and Task, in a project. Input is JSON text, or empty for no
+// input. IdempotencyKey and Delay are optional.
 type InvokeTaskParams struct {
 	ProjectID      uuid.UUID
+	TaskID         *uuid.UUID
 	App            string
 	Task           string
 	Input          []byte

@@ -50,6 +50,7 @@ const (
 	RunsCancel     Permission = "runs:cancel"
 	RunsRead       Permission = "runs:read"
 	SchedulesWrite Permission = "schedules:write"
+	TasksInvoke    Permission = "tasks:invoke"
 	TasksRead      Permission = "tasks:read"
 	UsersRead      Permission = "users:read"
 	UsersWrite     Permission = "users:write"
@@ -76,6 +77,8 @@ func (e Permission) Valid() bool {
 	case RunsRead:
 		return true
 	case SchedulesWrite:
+		return true
+	case TasksInvoke:
 		return true
 	case TasksRead:
 		return true
@@ -403,6 +406,21 @@ type Failure struct {
 
 	// Message The error message.
 	Message string `json:"message"`
+}
+
+// InvokeTaskRequest A Run to create.
+type InvokeTaskRequest struct {
+	// Input The Run's input, any JSON value, passed to the handler as sent. Absent or null for no input.
+	Input *json.RawMessage `json:"input,omitempty"`
+
+	// IdempotencyKey Within the server's idempotency window, the same key gives the same Run. The dashboard makes one per form, so a second click makes no second Run.
+	IdempotencyKey string `json:"idempotencyKey"`
+}
+
+// InvokedRun The Run an Invoke made.
+type InvokedRun struct {
+	// RunId The Run's ID.
+	RunId openapi_types.UUID `json:"runId"`
 }
 
 // LoginRequest A username or an email, and its password.
@@ -1020,6 +1038,9 @@ type AddMemberJSONRequestBody = AddMemberRequest
 // UpdateMemberJSONRequestBody defines body for UpdateMember for application/json ContentType.
 type UpdateMemberJSONRequestBody = UpdateMemberRequest
 
+// InvokeTaskJSONRequestBody defines body for InvokeTask for application/json ContentType.
+type InvokeTaskJSONRequestBody = InvokeTaskRequest
+
 // CreateUserJSONRequestBody defines body for CreateUser for application/json ContentType.
 type CreateUserJSONRequestBody = CreateUserRequest
 
@@ -1082,6 +1103,9 @@ type ServerInterface interface {
 	// GetTask Get a Task
 	// (GET /projects/{projectId}/tasks/{taskId})
 	GetTask(w http.ResponseWriter, r *http.Request, projectId openapi_types.UUID, taskId openapi_types.UUID)
+	// InvokeTask Invoke a Task
+	// (POST /projects/{projectId}/tasks/{taskId}/invoke)
+	InvokeTask(w http.ResponseWriter, r *http.Request, projectId openapi_types.UUID, taskId openapi_types.UUID)
 	// ListWorkers List the workers of a project
 	// (GET /projects/{projectId}/workers)
 	ListWorkers(w http.ResponseWriter, r *http.Request, projectId openapi_types.UUID, params ListWorkersParams)
@@ -1613,6 +1637,41 @@ func (siw *ServerInterfaceWrapper) GetTask(w http.ResponseWriter, r *http.Reques
 	handler.ServeHTTP(w, r)
 }
 
+// InvokeTask operation middleware
+func (siw *ServerInterfaceWrapper) InvokeTask(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectId" -------------
+	var projectId openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectId", r.PathValue("projectId"), &projectId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "taskId" -------------
+	var taskId openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "taskId", r.PathValue("taskId"), &taskId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "taskId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.InvokeTask(w, r, projectId, taskId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListWorkers operation middleware
 func (siw *ServerInterfaceWrapper) ListWorkers(w http.ResponseWriter, r *http.Request) {
 
@@ -1990,6 +2049,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/projects/{projectId}/runs/{runId}", wrapper.GetRun)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/projects/{projectId}/tasks", wrapper.ListTasks)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/projects/{projectId}/tasks/{taskId}", wrapper.GetTask)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/projects/{projectId}/tasks/{taskId}/invoke", wrapper.InvokeTask)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/projects/{projectId}/workers", wrapper.ListWorkers)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/users", wrapper.ListUsers)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/users", wrapper.CreateUser)
@@ -3238,6 +3298,100 @@ func (response GetTask404JSONResponse) VisitGetTaskResponse(w http.ResponseWrite
 	return err
 }
 
+type InvokeTaskRequestObject struct {
+	ProjectId openapi_types.UUID `json:"projectId"`
+	TaskId    openapi_types.UUID `json:"taskId"`
+	Body      *InvokeTaskJSONRequestBody
+}
+
+type InvokeTaskResponseObject interface {
+	VisitInvokeTaskResponse(w http.ResponseWriter) error
+}
+
+type InvokeTask200JSONResponse InvokedRun
+
+func (response InvokeTask200JSONResponse) VisitInvokeTaskResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InvokeTask400JSONResponse struct{ InvalidRequestJSONResponse }
+
+func (response InvokeTask400JSONResponse) VisitInvokeTaskResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InvokeTask401JSONResponse struct{ UnauthenticatedJSONResponse }
+
+func (response InvokeTask401JSONResponse) VisitInvokeTaskResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InvokeTask403JSONResponse struct{ PermissionDeniedJSONResponse }
+
+func (response InvokeTask403JSONResponse) VisitInvokeTaskResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InvokeTask404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response InvokeTask404JSONResponse) VisitInvokeTaskResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InvokeTask413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response InvokeTask413JSONResponse) VisitInvokeTaskResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListWorkersRequestObject struct {
 	ProjectId openapi_types.UUID `json:"projectId"`
 	Params    ListWorkersParams
@@ -3777,6 +3931,9 @@ type StrictServerInterface interface {
 	// GetTask Get a Task
 	// (GET /projects/{projectId}/tasks/{taskId})
 	GetTask(ctx context.Context, request GetTaskRequestObject) (GetTaskResponseObject, error)
+	// InvokeTask Invoke a Task
+	// (POST /projects/{projectId}/tasks/{taskId}/invoke)
+	InvokeTask(ctx context.Context, request InvokeTaskRequestObject) (InvokeTaskResponseObject, error)
 	// ListWorkers List the workers of a project
 	// (GET /projects/{projectId}/workers)
 	ListWorkers(ctx context.Context, request ListWorkersRequestObject) (ListWorkersResponseObject, error)
@@ -4311,6 +4468,40 @@ func (sh *strictHandler) GetTask(w http.ResponseWriter, r *http.Request, project
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetTaskResponseObject); ok {
 		if err := validResponse.VisitGetTaskResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// InvokeTask operation middleware
+func (sh *strictHandler) InvokeTask(w http.ResponseWriter, r *http.Request, projectId openapi_types.UUID, taskId openapi_types.UUID) {
+	var request InvokeTaskRequestObject
+
+	request.ProjectId = projectId
+	request.TaskId = taskId
+
+	var body InvokeTaskJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.InvokeTask(ctx, request.(InvokeTaskRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "InvokeTask")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(InvokeTaskResponseObject); ok {
+		if err := validResponse.VisitInvokeTaskResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

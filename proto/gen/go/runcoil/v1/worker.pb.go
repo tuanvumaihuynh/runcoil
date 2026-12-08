@@ -83,7 +83,10 @@ type Cancel_Reason int32
 
 const (
 	Cancel_REASON_UNSPECIFIED Cancel_Reason = 0
-	Cancel_REASON_LEASE_LOST  Cancel_Reason = 1
+	// This worker no longer holds the lease. Its result will not be accepted.
+	Cancel_REASON_LEASE_LOST Cancel_Reason = 1
+	// The attempt ran past the Task's timeout. The Run fails with TIMEOUT.
+	Cancel_REASON_TIMEOUT Cancel_Reason = 2
 )
 
 // Enum value maps for Cancel_Reason.
@@ -91,10 +94,12 @@ var (
 	Cancel_Reason_name = map[int32]string{
 		0: "REASON_UNSPECIFIED",
 		1: "REASON_LEASE_LOST",
+		2: "REASON_TIMEOUT",
 	}
 	Cancel_Reason_value = map[string]int32{
 		"REASON_UNSPECIFIED": 0,
 		"REASON_LEASE_LOST":  1,
+		"REASON_TIMEOUT":     2,
 	}
 )
 
@@ -516,6 +521,9 @@ func (x *Assign) GetCreatedAt() *timestamppb.Timestamp {
 	return nil
 }
 
+// Cancel tells the worker to stop a handler. After TIMEOUT the worker answers with
+// CompleteRun(cancelled); any other call on the lease also ends the Run, and after a grace
+// period with no call the server ends the Run itself.
 type Cancel struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Lease         *Lease                 `protobuf:"bytes,1,opt,name=lease,proto3" json:"lease,omitempty"`
@@ -1008,6 +1016,7 @@ type CompleteRunRequest struct {
 	//
 	//	*CompleteRunRequest_Output
 	//	*CompleteRunRequest_Error
+	//	*CompleteRunRequest_Cancelled
 	Result        isCompleteRunRequest_Result `protobuf_oneof:"result"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1075,6 +1084,15 @@ func (x *CompleteRunRequest) GetError() *RunError {
 	return nil
 }
 
+func (x *CompleteRunRequest) GetCancelled() *Cancelled {
+	if x != nil {
+		if x, ok := x.Result.(*CompleteRunRequest_Cancelled); ok {
+			return x.Cancelled
+		}
+	}
+	return nil
+}
+
 type isCompleteRunRequest_Result interface {
 	isCompleteRunRequest_Result()
 }
@@ -1087,9 +1105,52 @@ type CompleteRunRequest_Error struct {
 	Error *RunError `protobuf:"bytes,3,opt,name=error,proto3,oneof"`
 }
 
+type CompleteRunRequest_Cancelled struct {
+	// The handler stopped after a Cancel.
+	Cancelled *Cancelled `protobuf:"bytes,4,opt,name=cancelled,proto3,oneof"`
+}
+
 func (*CompleteRunRequest_Output) isCompleteRunRequest_Result() {}
 
 func (*CompleteRunRequest_Error) isCompleteRunRequest_Result() {}
+
+func (*CompleteRunRequest_Cancelled) isCompleteRunRequest_Result() {}
+
+type Cancelled struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Cancelled) Reset() {
+	*x = Cancelled{}
+	mi := &file_runcoil_v1_worker_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Cancelled) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Cancelled) ProtoMessage() {}
+
+func (x *Cancelled) ProtoReflect() protoreflect.Message {
+	mi := &file_runcoil_v1_worker_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Cancelled.ProtoReflect.Descriptor instead.
+func (*Cancelled) Descriptor() ([]byte, []int) {
+	return file_runcoil_v1_worker_proto_rawDescGZIP(), []int{15}
+}
 
 type RunError struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
@@ -1103,7 +1164,7 @@ type RunError struct {
 
 func (x *RunError) Reset() {
 	*x = RunError{}
-	mi := &file_runcoil_v1_worker_proto_msgTypes[15]
+	mi := &file_runcoil_v1_worker_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1115,7 +1176,7 @@ func (x *RunError) String() string {
 func (*RunError) ProtoMessage() {}
 
 func (x *RunError) ProtoReflect() protoreflect.Message {
-	mi := &file_runcoil_v1_worker_proto_msgTypes[15]
+	mi := &file_runcoil_v1_worker_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1128,7 +1189,7 @@ func (x *RunError) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunError.ProtoReflect.Descriptor instead.
 func (*RunError) Descriptor() ([]byte, []int) {
-	return file_runcoil_v1_worker_proto_rawDescGZIP(), []int{15}
+	return file_runcoil_v1_worker_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *RunError) GetKind() ErrorKind {
@@ -1160,7 +1221,7 @@ type CompleteRunResponse struct {
 
 func (x *CompleteRunResponse) Reset() {
 	*x = CompleteRunResponse{}
-	mi := &file_runcoil_v1_worker_proto_msgTypes[16]
+	mi := &file_runcoil_v1_worker_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1172,7 +1233,7 @@ func (x *CompleteRunResponse) String() string {
 func (*CompleteRunResponse) ProtoMessage() {}
 
 func (x *CompleteRunResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_runcoil_v1_worker_proto_msgTypes[16]
+	mi := &file_runcoil_v1_worker_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1185,7 +1246,7 @@ func (x *CompleteRunResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompleteRunResponse.ProtoReflect.Descriptor instead.
 func (*CompleteRunResponse) Descriptor() ([]byte, []int) {
-	return file_runcoil_v1_worker_proto_rawDescGZIP(), []int{16}
+	return file_runcoil_v1_worker_proto_rawDescGZIP(), []int{17}
 }
 
 type DeregisterRequest struct {
@@ -1197,7 +1258,7 @@ type DeregisterRequest struct {
 
 func (x *DeregisterRequest) Reset() {
 	*x = DeregisterRequest{}
-	mi := &file_runcoil_v1_worker_proto_msgTypes[17]
+	mi := &file_runcoil_v1_worker_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1209,7 +1270,7 @@ func (x *DeregisterRequest) String() string {
 func (*DeregisterRequest) ProtoMessage() {}
 
 func (x *DeregisterRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_runcoil_v1_worker_proto_msgTypes[17]
+	mi := &file_runcoil_v1_worker_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1222,7 +1283,7 @@ func (x *DeregisterRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeregisterRequest.ProtoReflect.Descriptor instead.
 func (*DeregisterRequest) Descriptor() ([]byte, []int) {
-	return file_runcoil_v1_worker_proto_rawDescGZIP(), []int{17}
+	return file_runcoil_v1_worker_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *DeregisterRequest) GetReason() string {
@@ -1240,7 +1301,7 @@ type DeregisterResponse struct {
 
 func (x *DeregisterResponse) Reset() {
 	*x = DeregisterResponse{}
-	mi := &file_runcoil_v1_worker_proto_msgTypes[18]
+	mi := &file_runcoil_v1_worker_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1252,7 +1313,7 @@ func (x *DeregisterResponse) String() string {
 func (*DeregisterResponse) ProtoMessage() {}
 
 func (x *DeregisterResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_runcoil_v1_worker_proto_msgTypes[18]
+	mi := &file_runcoil_v1_worker_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1265,7 +1326,7 @@ func (x *DeregisterResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeregisterResponse.ProtoReflect.Descriptor instead.
 func (*DeregisterResponse) Descriptor() ([]byte, []int) {
-	return file_runcoil_v1_worker_proto_rawDescGZIP(), []int{18}
+	return file_runcoil_v1_worker_proto_rawDescGZIP(), []int{19}
 }
 
 var File_runcoil_v1_worker_proto protoreflect.FileDescriptor
@@ -1299,13 +1360,14 @@ const file_runcoil_v1_worker_proto_rawDesc = "" +
 	"\x05input\x18\x03 \x01(\fR\x05input\x12,\n" +
 	"\x05steps\x18\x04 \x03(\v2\x16.runcoil.v1.StepRecordR\x05steps\x129\n" +
 	"\n" +
-	"created_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\"\x9d\x01\n" +
+	"created_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\"\xb1\x01\n" +
 	"\x06Cancel\x12'\n" +
 	"\x05lease\x18\x01 \x01(\v2\x11.runcoil.v1.LeaseR\x05lease\x121\n" +
-	"\x06reason\x18\x02 \x01(\x0e2\x19.runcoil.v1.Cancel.ReasonR\x06reason\"7\n" +
+	"\x06reason\x18\x02 \x01(\x0e2\x19.runcoil.v1.Cancel.ReasonR\x06reason\"K\n" +
 	"\x06Reason\x12\x16\n" +
 	"\x12REASON_UNSPECIFIED\x10\x00\x12\x15\n" +
-	"\x11REASON_LEASE_LOST\x10\x01\"\v\n" +
+	"\x11REASON_LEASE_LOST\x10\x01\x12\x12\n" +
+	"\x0eREASON_TIMEOUT\x10\x02\"\v\n" +
 	"\tKeepalive\"\x12\n" +
 	"\x10HeartbeatRequest\"\x13\n" +
 	"\x11HeartbeatResponse\"\xe7\x02\n" +
@@ -1332,12 +1394,14 @@ const file_runcoil_v1_worker_proto_rawDesc = "" +
 	"\x06result\"q\n" +
 	"\x0eRetryScheduled\x12B\n" +
 	"\x0fnext_attempt_at\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\rnextAttemptAt\x12\x1b\n" +
-	"\ttry_count\x18\x02 \x01(\rR\btryCount\"\x9e\x01\n" +
+	"\ttry_count\x18\x02 \x01(\rR\btryCount\"\xd5\x01\n" +
 	"\x12CompleteRunRequest\x12/\n" +
 	"\x05lease\x18\x01 \x01(\v2\x11.runcoil.v1.LeaseB\x06\xbaH\x03\xc8\x01\x01R\x05lease\x12\x18\n" +
 	"\x06output\x18\x02 \x01(\fH\x00R\x06output\x12,\n" +
-	"\x05error\x18\x03 \x01(\v2\x14.runcoil.v1.RunErrorH\x00R\x05errorB\x0f\n" +
-	"\x06result\x12\x05\xbaH\x02\b\x01\"h\n" +
+	"\x05error\x18\x03 \x01(\v2\x14.runcoil.v1.RunErrorH\x00R\x05error\x125\n" +
+	"\tcancelled\x18\x04 \x01(\v2\x15.runcoil.v1.CancelledH\x00R\tcancelledB\x0f\n" +
+	"\x06result\x12\x05\xbaH\x02\b\x01\"\v\n" +
+	"\tCancelled\"h\n" +
 	"\bRunError\x12)\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\x15.runcoil.v1.ErrorKindR\x04kind\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x12\x17\n" +
@@ -1377,7 +1441,7 @@ func file_runcoil_v1_worker_proto_rawDescGZIP() []byte {
 }
 
 var file_runcoil_v1_worker_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_runcoil_v1_worker_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
+var file_runcoil_v1_worker_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
 var file_runcoil_v1_worker_proto_goTypes = []any{
 	(ErrorKind)(0),                // 0: runcoil.v1.ErrorKind
 	(Cancel_Reason)(0),            // 1: runcoil.v1.Cancel.Reason
@@ -1396,58 +1460,60 @@ var file_runcoil_v1_worker_proto_goTypes = []any{
 	(*CompleteStepResponse)(nil),  // 14: runcoil.v1.CompleteStepResponse
 	(*RetryScheduled)(nil),        // 15: runcoil.v1.RetryScheduled
 	(*CompleteRunRequest)(nil),    // 16: runcoil.v1.CompleteRunRequest
-	(*RunError)(nil),              // 17: runcoil.v1.RunError
-	(*CompleteRunResponse)(nil),   // 18: runcoil.v1.CompleteRunResponse
-	(*DeregisterRequest)(nil),     // 19: runcoil.v1.DeregisterRequest
-	(*DeregisterResponse)(nil),    // 20: runcoil.v1.DeregisterResponse
-	(*TaskDefinition)(nil),        // 21: runcoil.v1.TaskDefinition
-	(*durationpb.Duration)(nil),   // 22: google.protobuf.Duration
-	(*StepRecord)(nil),            // 23: runcoil.v1.StepRecord
-	(*timestamppb.Timestamp)(nil), // 24: google.protobuf.Timestamp
-	(*RetryPolicy)(nil),           // 25: runcoil.v1.RetryPolicy
+	(*Cancelled)(nil),             // 17: runcoil.v1.Cancelled
+	(*RunError)(nil),              // 18: runcoil.v1.RunError
+	(*CompleteRunResponse)(nil),   // 19: runcoil.v1.CompleteRunResponse
+	(*DeregisterRequest)(nil),     // 20: runcoil.v1.DeregisterRequest
+	(*DeregisterResponse)(nil),    // 21: runcoil.v1.DeregisterResponse
+	(*TaskDefinition)(nil),        // 22: runcoil.v1.TaskDefinition
+	(*durationpb.Duration)(nil),   // 23: google.protobuf.Duration
+	(*StepRecord)(nil),            // 24: runcoil.v1.StepRecord
+	(*timestamppb.Timestamp)(nil), // 25: google.protobuf.Timestamp
+	(*RetryPolicy)(nil),           // 26: runcoil.v1.RetryPolicy
 }
 var file_runcoil_v1_worker_proto_depIdxs = []int32{
-	21, // 0: runcoil.v1.RegisterRequest.tasks:type_name -> runcoil.v1.TaskDefinition
-	22, // 1: runcoil.v1.RegisterResponse.heartbeat_interval:type_name -> google.protobuf.Duration
+	22, // 0: runcoil.v1.RegisterRequest.tasks:type_name -> runcoil.v1.TaskDefinition
+	23, // 1: runcoil.v1.RegisterResponse.heartbeat_interval:type_name -> google.protobuf.Duration
 	2,  // 2: runcoil.v1.ListenRequest.running:type_name -> runcoil.v1.Lease
 	7,  // 3: runcoil.v1.ListenResponse.assign:type_name -> runcoil.v1.Assign
 	8,  // 4: runcoil.v1.ListenResponse.cancel:type_name -> runcoil.v1.Cancel
 	9,  // 5: runcoil.v1.ListenResponse.keepalive:type_name -> runcoil.v1.Keepalive
 	2,  // 6: runcoil.v1.Assign.lease:type_name -> runcoil.v1.Lease
-	23, // 7: runcoil.v1.Assign.steps:type_name -> runcoil.v1.StepRecord
-	24, // 8: runcoil.v1.Assign.created_at:type_name -> google.protobuf.Timestamp
+	24, // 7: runcoil.v1.Assign.steps:type_name -> runcoil.v1.StepRecord
+	25, // 8: runcoil.v1.Assign.created_at:type_name -> google.protobuf.Timestamp
 	2,  // 9: runcoil.v1.Cancel.lease:type_name -> runcoil.v1.Lease
 	1,  // 10: runcoil.v1.Cancel.reason:type_name -> runcoil.v1.Cancel.Reason
 	2,  // 11: runcoil.v1.CompleteStepRequest.lease:type_name -> runcoil.v1.Lease
 	13, // 12: runcoil.v1.CompleteStepRequest.error:type_name -> runcoil.v1.StepError
-	25, // 13: runcoil.v1.CompleteStepRequest.retry:type_name -> runcoil.v1.RetryPolicy
-	24, // 14: runcoil.v1.CompleteStepRequest.started_at:type_name -> google.protobuf.Timestamp
-	24, // 15: runcoil.v1.CompleteStepRequest.ended_at:type_name -> google.protobuf.Timestamp
-	22, // 16: runcoil.v1.StepError.retry_after:type_name -> google.protobuf.Duration
+	26, // 13: runcoil.v1.CompleteStepRequest.retry:type_name -> runcoil.v1.RetryPolicy
+	25, // 14: runcoil.v1.CompleteStepRequest.started_at:type_name -> google.protobuf.Timestamp
+	25, // 15: runcoil.v1.CompleteStepRequest.ended_at:type_name -> google.protobuf.Timestamp
+	23, // 16: runcoil.v1.StepError.retry_after:type_name -> google.protobuf.Duration
 	0,  // 17: runcoil.v1.StepError.kind:type_name -> runcoil.v1.ErrorKind
-	23, // 18: runcoil.v1.CompleteStepResponse.record:type_name -> runcoil.v1.StepRecord
+	24, // 18: runcoil.v1.CompleteStepResponse.record:type_name -> runcoil.v1.StepRecord
 	15, // 19: runcoil.v1.CompleteStepResponse.retry_scheduled:type_name -> runcoil.v1.RetryScheduled
-	24, // 20: runcoil.v1.RetryScheduled.next_attempt_at:type_name -> google.protobuf.Timestamp
+	25, // 20: runcoil.v1.RetryScheduled.next_attempt_at:type_name -> google.protobuf.Timestamp
 	2,  // 21: runcoil.v1.CompleteRunRequest.lease:type_name -> runcoil.v1.Lease
-	17, // 22: runcoil.v1.CompleteRunRequest.error:type_name -> runcoil.v1.RunError
-	0,  // 23: runcoil.v1.RunError.kind:type_name -> runcoil.v1.ErrorKind
-	3,  // 24: runcoil.v1.WorkerService.Register:input_type -> runcoil.v1.RegisterRequest
-	5,  // 25: runcoil.v1.WorkerService.Listen:input_type -> runcoil.v1.ListenRequest
-	10, // 26: runcoil.v1.WorkerService.Heartbeat:input_type -> runcoil.v1.HeartbeatRequest
-	12, // 27: runcoil.v1.WorkerService.CompleteStep:input_type -> runcoil.v1.CompleteStepRequest
-	16, // 28: runcoil.v1.WorkerService.CompleteRun:input_type -> runcoil.v1.CompleteRunRequest
-	19, // 29: runcoil.v1.WorkerService.Deregister:input_type -> runcoil.v1.DeregisterRequest
-	4,  // 30: runcoil.v1.WorkerService.Register:output_type -> runcoil.v1.RegisterResponse
-	6,  // 31: runcoil.v1.WorkerService.Listen:output_type -> runcoil.v1.ListenResponse
-	11, // 32: runcoil.v1.WorkerService.Heartbeat:output_type -> runcoil.v1.HeartbeatResponse
-	14, // 33: runcoil.v1.WorkerService.CompleteStep:output_type -> runcoil.v1.CompleteStepResponse
-	18, // 34: runcoil.v1.WorkerService.CompleteRun:output_type -> runcoil.v1.CompleteRunResponse
-	20, // 35: runcoil.v1.WorkerService.Deregister:output_type -> runcoil.v1.DeregisterResponse
-	30, // [30:36] is the sub-list for method output_type
-	24, // [24:30] is the sub-list for method input_type
-	24, // [24:24] is the sub-list for extension type_name
-	24, // [24:24] is the sub-list for extension extendee
-	0,  // [0:24] is the sub-list for field type_name
+	18, // 22: runcoil.v1.CompleteRunRequest.error:type_name -> runcoil.v1.RunError
+	17, // 23: runcoil.v1.CompleteRunRequest.cancelled:type_name -> runcoil.v1.Cancelled
+	0,  // 24: runcoil.v1.RunError.kind:type_name -> runcoil.v1.ErrorKind
+	3,  // 25: runcoil.v1.WorkerService.Register:input_type -> runcoil.v1.RegisterRequest
+	5,  // 26: runcoil.v1.WorkerService.Listen:input_type -> runcoil.v1.ListenRequest
+	10, // 27: runcoil.v1.WorkerService.Heartbeat:input_type -> runcoil.v1.HeartbeatRequest
+	12, // 28: runcoil.v1.WorkerService.CompleteStep:input_type -> runcoil.v1.CompleteStepRequest
+	16, // 29: runcoil.v1.WorkerService.CompleteRun:input_type -> runcoil.v1.CompleteRunRequest
+	20, // 30: runcoil.v1.WorkerService.Deregister:input_type -> runcoil.v1.DeregisterRequest
+	4,  // 31: runcoil.v1.WorkerService.Register:output_type -> runcoil.v1.RegisterResponse
+	6,  // 32: runcoil.v1.WorkerService.Listen:output_type -> runcoil.v1.ListenResponse
+	11, // 33: runcoil.v1.WorkerService.Heartbeat:output_type -> runcoil.v1.HeartbeatResponse
+	14, // 34: runcoil.v1.WorkerService.CompleteStep:output_type -> runcoil.v1.CompleteStepResponse
+	19, // 35: runcoil.v1.WorkerService.CompleteRun:output_type -> runcoil.v1.CompleteRunResponse
+	21, // 36: runcoil.v1.WorkerService.Deregister:output_type -> runcoil.v1.DeregisterResponse
+	31, // [31:37] is the sub-list for method output_type
+	25, // [25:31] is the sub-list for method input_type
+	25, // [25:25] is the sub-list for extension type_name
+	25, // [25:25] is the sub-list for extension extendee
+	0,  // [0:25] is the sub-list for field type_name
 }
 
 func init() { file_runcoil_v1_worker_proto_init() }
@@ -1473,6 +1539,7 @@ func file_runcoil_v1_worker_proto_init() {
 	file_runcoil_v1_worker_proto_msgTypes[14].OneofWrappers = []any{
 		(*CompleteRunRequest_Output)(nil),
 		(*CompleteRunRequest_Error)(nil),
+		(*CompleteRunRequest_Cancelled)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -1480,7 +1547,7 @@ func file_runcoil_v1_worker_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_runcoil_v1_worker_proto_rawDesc), len(file_runcoil_v1_worker_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   19,
+			NumMessages:   20,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

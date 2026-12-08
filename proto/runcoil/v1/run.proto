@@ -26,6 +26,8 @@ message Failure {
     CODE_START_DEADLINE = 5;
     CODE_OUTPUT_NOT_ENCODABLE = 6;
     CODE_OUTPUT_TOO_LARGE = 7;
+    // The attempt ran past the Task's timeout.
+    CODE_TIMEOUT = 8;
   }
 
   Code code = 1;

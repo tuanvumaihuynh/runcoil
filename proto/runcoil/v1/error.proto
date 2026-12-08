@@ -15,4 +15,6 @@ enum ErrorCode {
   ERROR_CODE_STALE_LEASE = 4;
   ERROR_CODE_OUTPUT_TOO_LARGE = 5;
   ERROR_CODE_INPUT_TOO_LARGE = 6;
+  // The Run was cancelled, so the call made no change; the worker stops the handler.
+  ERROR_CODE_RUN_CANCELLED = 7;
 }

@@ -28,6 +28,7 @@ func (s *Store) CompleteStep(
 ) (domain.StepResult, error) {
 	lease := params.Lease
 	var result domain.StepResult
+	cancelled := false
 	err := s.db.WithTx(ctx, func(tx DB) error {
 		held, err := s.queries.LeaseLock(ctx, tx, gen.LeaseLockParams{
 			RunID:      lease.RunID,
@@ -40,6 +41,11 @@ func (s *Store) CompleteStep(
 
 		if err != nil {
 			return fmt.Errorf("lock lease: %w", err)
+		}
+
+		if held.CancelReason != nil {
+			cancelled = true
+			return s.endCancelled(ctx, tx, params.WorkerID, lease)
 		}
 
 		stored, found, err := s.getStep(ctx, tx, lease.RunID, params.StepID)
@@ -87,7 +93,26 @@ func (s *Store) CompleteStep(
 		return domain.StepResult{}, fmt.Errorf("complete step in transaction: %w", err)
 	}
 
+	if cancelled {
+		return domain.StepResult{}, domain.ErrRunCancelled
+	}
+
 	return result, nil
+}
+
+// endCancelled ends the Run of a lease with a pending cancel as the cancel says. The
+// worker's call stores nothing else.
+func (s *Store) endCancelled(ctx context.Context, tx DB, workerID uuid.UUID, lease domain.Lease) error {
+	_, err := s.queries.LeaseEndCancelled(ctx, tx, gen.LeaseEndCancelledParams{
+		RunID:      lease.RunID,
+		LeaseEpoch: lease.Epoch,
+		WorkerID:   workerID,
+	})
+	if err != nil {
+		return fmt.Errorf("end cancelled lease: %w", err)
+	}
+
+	return nil
 }
 
 // scheduleRetryParams is a failed try of a Step that may be tried again.
@@ -181,7 +206,7 @@ func (s *Store) getStep(ctx context.Context, tx DB, runID uuid.UUID, stepID stri
 // ended it. A Run that has already ended is not changed, and the call succeeds, so a
 // resend is safe. It returns domain.ErrStaleLease when the lease is not this attempt's and
 // the Run has not ended.
-func (s *Store) FinishRun(ctx context.Context, workerID uuid.UUID, lease domain.Lease, end domain.RunEnd) (bool, error) {
+func (s *Store) FinishRun(ctx context.Context, workerID uuid.UUID, lease domain.Lease, end domain.RunEnd) (domain.FinishedRun, error) {
 	params := gen.RunFinishParams{
 		RunID:      lease.RunID,
 		LeaseEpoch: lease.Epoch,
@@ -196,29 +221,68 @@ func (s *Store) FinishRun(ctx context.Context, workerID uuid.UUID, lease domain.
 		params.ErrorMessage = &end.Failure.Message
 	}
 
-	_, err := s.queries.RunFinish(ctx, s.db, params)
+	row, err := s.queries.RunFinish(ctx, s.db, params)
 	if err == nil {
-		return true, nil
+		finished := domain.FinishedRun{Ended: true, Status: domain.RunStatus(row.Status)}
+		if row.ErrorCode != nil {
+			code := domain.FailureCode(*row.ErrorCode)
+			finished.Code = &code
+		}
+
+		return finished, nil
 	}
 
 	if !isNoRowsError(err) {
-		return false, fmt.Errorf("finish run: %w", err)
+		return domain.FinishedRun{}, fmt.Errorf("finish run: %w", err)
 	}
 
 	status, err := s.queries.RunGetStatus(ctx, s.db, lease.RunID)
 	if isNoRowsError(err) {
-		return false, domain.ErrStaleLease
+		return domain.FinishedRun{}, domain.ErrStaleLease
 	}
 
 	if err != nil {
-		return false, fmt.Errorf("get run status: %w", err)
+		return domain.FinishedRun{}, fmt.Errorf("get run status: %w", err)
 	}
 
 	if !domain.RunStatus(status).Ended() {
-		return false, domain.ErrStaleLease
+		return domain.FinishedRun{}, domain.ErrStaleLease
 	}
 
-	return false, nil
+	return domain.FinishedRun{}, nil
+}
+
+// RequestTimeoutCancels gives at most batchSize attempts past their timeout a pending
+// cancel, and returns them so that their workers are told.
+func (s *Store) RequestTimeoutCancels(ctx context.Context, batchSize int) ([]domain.LeaseCancel, error) {
+	rows, err := s.queries.LeaseRequestTimeoutCancels(ctx, s.db, int32(batchSize)) //nolint:gosec // A small batch size.
+	if err != nil {
+		return nil, fmt.Errorf("request timeout cancels: %w", err)
+	}
+
+	cancels := make([]domain.LeaseCancel, 0, len(rows))
+	for _, row := range rows {
+		cancels = append(cancels, domain.LeaseCancel{
+			WorkerID: row.WorkerID,
+			Lease:    domain.Lease{RunID: row.RunID, Epoch: row.LeaseEpoch},
+		})
+	}
+
+	return cancels, nil
+}
+
+// FinalizeUnackedCancels ends at most batchSize Runs whose worker did not answer their
+// cancel within grace, and returns how many it ended.
+func (s *Store) FinalizeUnackedCancels(ctx context.Context, grace time.Duration, batchSize int) (int, error) {
+	ids, err := s.queries.LeaseFinalizeUnackedCancels(ctx, s.db, gen.LeaseFinalizeUnackedCancelsParams{
+		Grace:     interval(&grace),
+		BatchSize: int32(batchSize), //nolint:gosec // A small batch size.
+	})
+	if err != nil {
+		return 0, fmt.Errorf("finalize unacked cancels: %w", err)
+	}
+
+	return len(ids), nil
 }
 
 // PromoteDueDelayed moves at most batchSize Runs whose wait in run_delayed is over to

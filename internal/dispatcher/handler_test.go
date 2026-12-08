@@ -175,3 +175,16 @@ func TestCleanMessage(t *testing.T) {
 	assert.True(t, utf8.ValidString(nuls))
 	assert.NotContains(t, nuls, "\x00")
 }
+
+func TestRunResultFromProto(t *testing.T) {
+	cancelled := &runcoilv1.CompleteRunRequest{Result: &runcoilv1.CompleteRunRequest_Cancelled{Cancelled: &runcoilv1.Cancelled{}}}
+	assert.Equal(t, domain.RunResult{Cancelled: true}, runResultFromProto(cancelled))
+
+	output := &runcoilv1.CompleteRunRequest{Result: &runcoilv1.CompleteRunRequest_Output{Output: []byte(`1`)}}
+	assert.Equal(t, domain.RunResult{Output: []byte(`1`)}, runResultFromProto(output))
+
+	failed := &runcoilv1.CompleteRunRequest{Result: &runcoilv1.CompleteRunRequest_Error{Error: &runcoilv1.RunError{
+		Kind: runcoilv1.ErrorKind_ERROR_KIND_PANIC, Message: "boom",
+	}}}
+	assert.Equal(t, domain.RunResult{Failure: &domain.Failure{Code: domain.FailureCodePanic, Message: "boom"}}, runResultFromProto(failed))
+}

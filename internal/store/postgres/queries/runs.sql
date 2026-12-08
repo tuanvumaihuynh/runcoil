@@ -10,22 +10,24 @@ JOIN tasks t ON t.id = r.task_id
 WHERE r.id = ANY (@ids::uuid[]);
 
 -- name: RunFinish :one
--- Ends the attempt that holds the lease. No row: the lease is not this attempt's, or the
--- Run already ended.
+-- Ends the attempt that holds the lease. A pending cancel decides the result whatever
+-- the worker sends: a timeout fails the Run with timeout, and the worker's output or error
+-- is dropped. No row: the lease is not this attempt's, or the Run already ended.
 WITH released AS (
     DELETE FROM run_leases
     WHERE run_id = @run_id::uuid AND lease_epoch = @lease_epoch::bigint AND worker_id = @worker_id::uuid
-    RETURNING run_id
+    RETURNING run_id, cancel_reason
 )
 UPDATE runs r
-SET status        = @status::text,
-    output        = sqlc.narg(output)::bytea,
-    error_code    = sqlc.narg(error_code)::text,
-    error_message = sqlc.narg(error_message)::text,
+SET status        = CASE WHEN released.cancel_reason = 'timeout' THEN 'failed' ELSE @status::text END,
+    output        = CASE WHEN released.cancel_reason IS NULL THEN sqlc.narg(output)::bytea END,
+    error_code    = CASE WHEN released.cancel_reason = 'timeout' THEN 'timeout' ELSE sqlc.narg(error_code)::text END,
+    error_message = CASE WHEN released.cancel_reason = 'timeout' THEN 'the attempt ran past the timeout of its Task'
+                         ELSE sqlc.narg(error_message)::text END,
     ended_at      = now()
 FROM released
 WHERE r.id = released.run_id
-RETURNING r.id;
+RETURNING r.status, r.error_code;
 
 -- name: RunGetStatus :one
 SELECT status FROM runs WHERE id = @id::uuid;
@@ -51,12 +53,13 @@ WHERE r.id = ANY (@ids::uuid[]);
 SELECT id FROM runs WHERE id = ANY (@ids::uuid[]) AND status IN ('queued', 'running');
 
 -- name: RunCreateScheduled :exec
--- One queued Run per schedule tick, with no input. config keeps the Task's retry policy,
--- and the queue row its start deadline, as they are now; @start_deadline_ats is the
--- deadline of a Task that sets none.
+-- One queued Run per schedule tick, with no input. config keeps the Task's retry policy
+-- and timeout, and the queue row its start deadline, as they are now; @start_deadline_ats
+-- is the deadline of a Task that sets none.
 WITH created AS (
     INSERT INTO runs (id, created_at, project_id, task_id, source, status, config)
-    SELECT v.id, now(), t.project_id, t.id, 'schedule', 'queued', jsonb_build_object('retry', t.retry_policy)
+    SELECT v.id, now(), t.project_id, t.id, 'schedule', 'queued',
+           jsonb_build_object('retry', t.retry_policy, 'timeout', t.timeout)
     FROM (SELECT unnest(@ids::uuid[]) AS id, unnest(@task_ids::uuid[]) AS task_id) AS v
     JOIN tasks t ON t.id = v.task_id
     RETURNING id, project_id, task_id
@@ -71,10 +74,11 @@ JOIN (SELECT unnest(@ids::uuid[]) AS id, unnest(@start_deadline_ats::timestamptz
 -- name: RunCreateInvoked :one
 -- One Run of the Task with the ID @task_id, or with no @task_id the Task named by @app and
 -- @name, in the project, with @input. With no @delay it is queued at once; with one it
--- waits in run_delayed. config keeps the Task's retry policy, and the queue row its start
--- deadline, counted from when the Run is ready. No row: the project has no such Task.
+-- waits in run_delayed. config keeps the Task's retry policy and timeout, and the queue
+-- row its start deadline, counted from when the Run is ready. No row: the project has no
+-- such Task.
 WITH t AS (
-    SELECT id, project_id, retry_policy, start_deadline
+    SELECT id, project_id, retry_policy, timeout, start_deadline
     FROM tasks
     WHERE project_id = @project_id::uuid
       AND CASE WHEN sqlc.narg(task_id)::uuid IS NULL
@@ -84,7 +88,7 @@ WITH t AS (
 ), created AS (
     INSERT INTO runs (id, created_at, project_id, task_id, source, status, input, config)
     SELECT @id::uuid, now(), t.project_id, t.id, 'invoke', 'queued', sqlc.narg(input)::bytea,
-           jsonb_build_object('retry', t.retry_policy)
+           jsonb_build_object('retry', t.retry_policy, 'timeout', t.timeout)
     FROM t
     RETURNING id, project_id, task_id
 ), queued AS (

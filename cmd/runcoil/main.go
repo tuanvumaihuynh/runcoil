@@ -97,7 +97,7 @@ func run() error {
 	)
 
 	cfg.Scheduler.WorkerTTL = cfg.Dispatcher.WorkerTTL
-	schedulerService := scheduler.New(cfg.Scheduler, logger, store, store)
+	schedulerService := scheduler.New(cfg.Scheduler, logger, store, store, dispatcherService)
 
 	// The API serves the health checks of the whole process, so the probes call one port.
 	checks := healthutil.New()

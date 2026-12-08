@@ -16,6 +16,7 @@ const (
 	CodeOutputTooLarge       Code = "output_too_large"
 	CodeNotRegistered        Code = "not_registered"
 	CodeStaleLease           Code = "stale_lease"
+	CodeRunCancelled         Code = "run_cancelled"
 	CodeRunNotFinished       Code = "run_not_finished"
 	CodeStepNotFound         Code = "step_not_found"
 	CodePermissionDenied     Code = "permission_denied"
@@ -39,6 +40,7 @@ var Codes = []Code{
 	CodeOutputTooLarge,
 	CodeNotRegistered,
 	CodeStaleLease,
+	CodeRunCancelled,
 	CodeRunNotFinished,
 	CodeStepNotFound,
 	CodePermissionDenied,

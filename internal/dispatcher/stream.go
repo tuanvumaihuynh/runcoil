@@ -43,6 +43,8 @@ type streamMessage struct {
 	Assign *domain.Assign
 	// LeaseLost names an attempt the worker runs but no longer holds.
 	LeaseLost *domain.Lease
+	// TimedOut names an attempt that ran past its timeout, which the worker stops.
+	TimedOut  *domain.Lease
 	Keepalive bool
 }
 
@@ -119,7 +121,7 @@ func (s *Service) Listen(
 	)
 
 	attachedAt := time.Now()
-	err = s.pump(ctx, st, attached.NotHeld, send)
+	err = s.pump(ctx, st, attached, send)
 
 	s.logger.InfoContext(ctx, "stream detached",
 		slog.String("worker_id", worker.ID.String()),
@@ -133,9 +135,9 @@ func (s *Service) Listen(
 
 // pump sends the messages of st until the worker goes, the server stops, or the
 // dispatcher ends the stream. It first tells the worker which of the attempts it reported
-// are no longer its own.
-func (s *Service) pump(ctx context.Context, st *stream, notHeld []domain.Lease, send func(streamMessage) error) error {
-	for _, l := range notHeld {
+// are no longer its own, and which it must stop because they timed out.
+func (s *Service) pump(ctx context.Context, st *stream, attached domain.AttachStreamResult, send func(streamMessage) error) error {
+	for _, l := range attached.NotHeld {
 		s.logger.InfoContext(ctx, "lease lost sent",
 			slog.String("worker_id", st.workerID.String()),
 			slog.String("run_id", l.RunID.String()),
@@ -144,6 +146,18 @@ func (s *Service) pump(ctx context.Context, st *stream, notHeld []domain.Lease, 
 
 		if err := send(streamMessage{LeaseLost: &l}); err != nil {
 			return fmt.Errorf("send lease lost: %w", err)
+		}
+	}
+
+	for _, l := range attached.TimedOut {
+		s.logger.InfoContext(ctx, "timeout cancel sent again",
+			slog.String("worker_id", st.workerID.String()),
+			slog.String("run_id", l.RunID.String()),
+			slog.Int64("epoch", l.Epoch),
+		)
+
+		if err := send(streamMessage{TimedOut: &l}); err != nil {
+			return fmt.Errorf("send timeout cancel: %w", err)
 		}
 	}
 
@@ -266,6 +280,37 @@ func (s *Service) push(ctx context.Context, workerID, streamID uuid.UUID, assign
 			s.endLocked(st)
 
 			return
+		}
+	}
+}
+
+// SendCancels tells the workers to stop attempts that ran past their timeout. Only the
+// workers whose stream this server holds are told; any other learns of its cancel when its
+// stream attaches again, at its next call on the Run, or when the grace period ends the
+// Run. The slot stays taken until the attempt ends.
+func (s *Service) SendCancels(ctx context.Context, cancels []domain.LeaseCancel) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for _, c := range cancels {
+		logger := s.logger.With(
+			slog.String("worker_id", c.WorkerID.String()),
+			slog.String("run_id", c.Lease.RunID.String()),
+			slog.Int64("epoch", c.Lease.Epoch),
+		)
+
+		st, ok := s.streams[c.WorkerID]
+		if !ok {
+			logger.DebugContext(ctx, "timeout cancel not sent: stream not on this server")
+			continue
+		}
+
+		select {
+		case st.out <- streamMessage{TimedOut: &c.Lease}:
+			logger.InfoContext(ctx, "timeout cancel sent")
+		default:
+			logger.WarnContext(ctx, "stream buffer full, ending the stream")
+			s.endLocked(st)
 		}
 	}
 }

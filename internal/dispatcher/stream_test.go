@@ -19,16 +19,17 @@ import (
 type streamStore struct {
 	store.WorkerStore
 
-	notHeld []domain.Lease
-	maxLost int
-	claim   func(domain.ClaimRunsParams) ([]domain.Assign, error)
+	notHeld  []domain.Lease
+	timedOut []domain.Lease
+	maxLost  int
+	claim    func(domain.ClaimRunsParams) ([]domain.Assign, error)
 }
 
 func (f *streamStore) AttachStream(_ context.Context, params domain.AttachStreamParams) (domain.AttachStreamResult, error) {
 	f.maxLost = params.MaxLost
 	params.Attached(f.notHeld)
 
-	return domain.AttachStreamResult{NotHeld: f.notHeld}, nil
+	return domain.AttachStreamResult{NotHeld: f.notHeld, TimedOut: f.timedOut}, nil
 }
 
 func (f *streamStore) ClaimRuns(_ context.Context, params domain.ClaimRunsParams) ([]domain.Assign, error) {
@@ -212,7 +213,7 @@ func TestClaimAllPushesTheAssigns(t *testing.T) {
 
 func TestListen(t *testing.T) {
 	held, lost := domain.Lease{RunID: uuid.New(), Epoch: 1}, domain.Lease{RunID: uuid.New(), Epoch: 2}
-	store := &streamStore{notHeld: []domain.Lease{lost}}
+	store := &streamStore{notHeld: []domain.Lease{lost}, timedOut: []domain.Lease{held}}
 	s := newStreamService(t, store)
 	worker := domain.Worker{ID: uuid.New(), Slots: 3}
 
@@ -260,8 +261,35 @@ func TestListen(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	require.Len(t, sent, 1)
+	require.Len(t, sent, 2)
 	assert.Equal(t, &lost, sent[0].LeaseLost)
+	assert.Equal(t, &held, sent[1].TimedOut, "a pending timeout cancel is told again")
+}
+
+func TestSendCancels(t *testing.T) {
+	s := newStreamService(t, nil)
+	st := newStream(uuid.New(), 2, 1, 2)
+	s.put(st)
+
+	lease := domain.Lease{RunID: uuid.New(), Epoch: 4}
+	s.SendCancels(context.Background(), []domain.LeaseCancel{
+		{WorkerID: st.workerID, Lease: lease},
+		{WorkerID: uuid.New(), Lease: domain.Lease{RunID: uuid.New(), Epoch: 1}},
+	})
+
+	require.Len(t, st.out, 1)
+	assert.Equal(t, &lease, (<-st.out).TimedOut)
+	assert.Equal(t, 1, st.free(), "the slot stays taken until the attempt ends")
+}
+
+func TestSendCancelsEndsTheStreamWhenItsBufferIsFull(t *testing.T) {
+	s := newStreamService(t, nil)
+	st := newStream(uuid.New(), 1, 1, 0)
+	s.put(st)
+
+	s.SendCancels(context.Background(), []domain.LeaseCancel{{WorkerID: st.workerID, Lease: assign().Lease}})
+
+	assert.True(t, isEnded(st))
 }
 
 func TestListenRefusesWhileStopping(t *testing.T) {

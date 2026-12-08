@@ -122,16 +122,7 @@ func (h workerHandler) CompleteRun(
 		return nil, fmt.Errorf("read lease: %w", err)
 	}
 
-	result := domain.RunResult{Output: req.GetOutput()}
-	if runErr := req.GetError(); runErr != nil {
-		result = domain.RunResult{Failure: &domain.Failure{
-			Code:    failureCodeFromProto(runErr.GetKind()),
-			Message: cleanMessage(runErr.GetMessage()),
-			StepID:  runErr.GetStepId(),
-		}}
-	}
-
-	if err := h.s.CompleteRun(ctx, worker, lease, result); err != nil {
+	if err := h.s.CompleteRun(ctx, worker, lease, runResultFromProto(req)); err != nil {
 		return nil, fmt.Errorf("complete run: %w", err)
 	}
 
@@ -212,6 +203,11 @@ func registrationFromProto(req *runcoilv1.RegisterRequest) domain.Registration {
 		if t.GetStartDeadline() != nil {
 			d := t.GetStartDeadline().AsDuration()
 			def.StartDeadline = &d
+		}
+
+		if t.GetTimeout() != nil {
+			d := t.GetTimeout().AsDuration()
+			def.Timeout = &d
 		}
 
 		def.Retry = retryPolicyFromProto(t.GetRetry())
@@ -314,6 +310,11 @@ func streamMessageToProto(msg streamMessage) *runcoilv1.ListenResponse {
 			Lease:  leaseToProto(*msg.LeaseLost),
 			Reason: runcoilv1.Cancel_REASON_LEASE_LOST,
 		}}}
+	case msg.TimedOut != nil:
+		return &runcoilv1.ListenResponse{Kind: &runcoilv1.ListenResponse_Cancel{Cancel: &runcoilv1.Cancel{
+			Lease:  leaseToProto(*msg.TimedOut),
+			Reason: runcoilv1.Cancel_REASON_TIMEOUT,
+		}}}
 	default:
 		return &runcoilv1.ListenResponse{Kind: &runcoilv1.ListenResponse_Keepalive{Keepalive: &runcoilv1.Keepalive{}}}
 	}
@@ -327,6 +328,7 @@ var failureCodes = map[domain.FailureCode]runcoilv1.Failure_Code{
 	domain.FailureCodeStartDeadline:      runcoilv1.Failure_CODE_START_DEADLINE,
 	domain.FailureCodeOutputNotEncodable: runcoilv1.Failure_CODE_OUTPUT_NOT_ENCODABLE,
 	domain.FailureCodeOutputTooLarge:     runcoilv1.Failure_CODE_OUTPUT_TOO_LARGE,
+	domain.FailureCodeTimeout:            runcoilv1.Failure_CODE_TIMEOUT,
 }
 
 // failureCodeFromProto maps what a worker reports to a failure code. An unset kind is an error.
@@ -358,4 +360,21 @@ func stepRecordToProto(r domain.StepRecord) *runcoilv1.StepRecord {
 	record.Result = &runcoilv1.StepRecord_Output{Output: r.Output}
 
 	return record
+}
+
+// runResultFromProto reads how the worker says the handler ended.
+func runResultFromProto(req *runcoilv1.CompleteRunRequest) domain.RunResult {
+	if req.GetCancelled() != nil {
+		return domain.RunResult{Cancelled: true}
+	}
+
+	if runErr := req.GetError(); runErr != nil {
+		return domain.RunResult{Failure: &domain.Failure{
+			Code:    failureCodeFromProto(runErr.GetKind()),
+			Message: cleanMessage(runErr.GetMessage()),
+			StepID:  runErr.GetStepId(),
+		}}
+	}
+
+	return domain.RunResult{Output: req.GetOutput()}
 }

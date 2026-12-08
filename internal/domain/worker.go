@@ -74,6 +74,10 @@ func (r Registration) Validate() error {
 			return &RegistrationError{Message: "start deadline must be greater than 0", TaskName: def.Name}
 		}
 
+		if def.Timeout != nil && *def.Timeout < MinTimeout {
+			return &RegistrationError{Message: "timeout must be at least " + MinTimeout.String(), TaskName: def.Name}
+		}
+
 		if def.Schedule != nil {
 			if err := def.Schedule.Validate(); err != nil {
 				return &RegistrationError{Message: "schedule: " + err.Error(), TaskName: def.Name}
@@ -167,11 +171,14 @@ type AttachStreamParams struct {
 
 // AttachStreamResult is what a new stream changed. NotHeld are the reported attempts the
 // worker no longer holds. Requeued and Failed count the leases it did not report: back in
-// the queue, or failed with FailureCodeAttemptLost.
+// the queue, or failed with FailureCodeAttemptLost or, after a cancel, FailureCodeTimeout.
 type AttachStreamResult struct {
 	NotHeld  []Lease
 	Requeued int
 	Failed   int
+	// TimedOut are the attempts the worker still holds that have a pending timeout cancel,
+	// which the new stream tells it again.
+	TimedOut []Lease
 }
 
 // ClaimRunsParams claims up to Slots queued Runs of TaskIDs for the worker on the stream.
@@ -181,6 +188,13 @@ type ClaimRunsParams struct {
 	StreamID     uuid.UUID
 	TaskIDs      []uuid.UUID
 	Slots        int
+}
+
+// ReleasedLeases is what Deregister did with the attempts a worker still held: back in
+// the queue, or, after a timeout cancel, failed with FailureCodeTimeout.
+type ReleasedLeases struct {
+	Requeued int
+	Failed   int
 }
 
 // DeadWorkers is what one sweep of the reaper did: the sessions it ended, and what became

@@ -79,15 +79,18 @@ type RunDelayed struct {
 }
 
 type RunLease struct {
-	RunID       uuid.UUID
-	ProjectID   uuid.UUID
-	TaskID      uuid.UUID
-	WorkerID    uuid.UUID
-	LeaseEpoch  int64
-	StartedAt   time.Time
-	RetryStepID *string
-	RetryCount  int16
-	LostCount   int16
+	RunID             uuid.UUID
+	ProjectID         uuid.UUID
+	TaskID            uuid.UUID
+	WorkerID          uuid.UUID
+	LeaseEpoch        int64
+	StartedAt         time.Time
+	RetryStepID       *string
+	RetryCount        int16
+	LostCount         int16
+	TimeoutAt         *time.Time
+	CancelReason      *string
+	CancelRequestedAt *time.Time
 }
 
 type RunQueue struct {
@@ -143,6 +146,7 @@ type Task struct {
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
 	LastRegisteredAt time.Time
+	Timeout          pgtype.Interval
 }
 
 type User struct {

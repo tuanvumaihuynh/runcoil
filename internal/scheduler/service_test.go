@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -26,6 +27,49 @@ type fakeRunStore struct {
 	fires       int
 	fullPromote bool
 	promoteErr  error
+	cancels     []domain.LeaseCancel
+	finalizes   int
+	grace       time.Duration
+}
+
+func (f *fakeRunStore) RequestTimeoutCancels(context.Context, int) ([]domain.LeaseCancel, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	cancels := f.cancels
+	f.cancels = nil
+
+	return cancels, nil
+}
+
+func (f *fakeRunStore) FinalizeUnackedCancels(_ context.Context, grace time.Duration, _ int) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.finalizes++
+	f.grace = grace
+
+	return 0, nil
+}
+
+// fakeCanceller keeps the cancels it was asked to send.
+type fakeCanceller struct {
+	mu   sync.Mutex
+	sent []domain.LeaseCancel
+}
+
+func (f *fakeCanceller) SendCancels(_ context.Context, cancels []domain.LeaseCancel) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.sent = append(f.sent, cancels...)
+}
+
+func (f *fakeCanceller) sentCancels() []domain.LeaseCancel {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return f.sent
 }
 
 func (f *fakeRunStore) PromoteDueDelayed(_ context.Context, limit int) (int, error) {
@@ -102,13 +146,15 @@ func testConfig() Config {
 		StartDeadlineCheckInterval: 10 * time.Millisecond,
 		DeadWorkerCheckInterval:    10 * time.Millisecond,
 		ScheduleCheckInterval:      10 * time.Millisecond,
+		TimeoutCheckInterval:       10 * time.Millisecond,
+		CancelGrace:                time.Minute,
 		MaxLostAttempts:            5,
 		WorkerTTL:                  20 * time.Millisecond,
 	}
 }
 
 func newService(runStore store.RunStore) *Service {
-	return New(testConfig(), slog.New(slog.DiscardHandler), runStore, &fakeWorkerStore{})
+	return New(testConfig(), slog.New(slog.DiscardHandler), runStore, &fakeWorkerStore{}, &fakeCanceller{})
 }
 
 // start runs s until the test ends, and returns the channel Run's error arrives on.
@@ -164,7 +210,7 @@ func TestAFailedJobIsTriedAgainAtTheNextTick(t *testing.T) {
 
 func TestTheReaperEndsDeadWorkersWithTheWorkerTTL(t *testing.T) {
 	workers := &fakeWorkerStore{}
-	s := New(testConfig(), slog.New(slog.DiscardHandler), &fakeRunStore{}, workers)
+	s := New(testConfig(), slog.New(slog.DiscardHandler), &fakeRunStore{}, workers, &fakeCanceller{})
 	start(t, s)
 
 	require.Eventually(t, func() bool { n, _, _ := workers.calls(); return n >= 2 }, time.Second, 5*time.Millisecond)
@@ -178,7 +224,7 @@ func TestTheReaperWaitsOneTTLAfterTheStart(t *testing.T) {
 	cfg := testConfig()
 	cfg.WorkerTTL = time.Hour
 	workers := &fakeWorkerStore{}
-	s := New(cfg, slog.New(slog.DiscardHandler), &fakeRunStore{}, workers)
+	s := New(cfg, slog.New(slog.DiscardHandler), &fakeRunStore{}, workers, &fakeCanceller{})
 	start(t, s)
 
 	time.Sleep(60 * time.Millisecond)
@@ -241,4 +287,21 @@ func TestConfigValidate(t *testing.T) {
 			assert.EqualError(t, cfg.Validate(), tt.want)
 		})
 	}
+}
+
+func TestRunCancelsTimedOutAttempts(t *testing.T) {
+	cancel := domain.LeaseCancel{WorkerID: uuid.NewV7(), Lease: domain.Lease{RunID: uuid.NewV7(), Epoch: 7}}
+	runStore := &fakeRunStore{cancels: []domain.LeaseCancel{cancel}}
+	canceller := &fakeCanceller{}
+	s := New(testConfig(), slog.New(slog.DiscardHandler), runStore, &fakeWorkerStore{}, canceller)
+	start(t, s)
+
+	require.Eventually(t, func() bool { return len(canceller.sentCancels()) == 1 }, time.Second, 5*time.Millisecond)
+	assert.Equal(t, []domain.LeaseCancel{cancel}, canceller.sentCancels())
+
+	runStore.mu.Lock()
+	defer runStore.mu.Unlock()
+
+	assert.Positive(t, runStore.finalizes)
+	assert.Equal(t, time.Minute, runStore.grace)
 }

@@ -202,16 +202,17 @@ func (q *Queries) TaskListNamesByIDs(ctx context.Context, db DBTX, arg TaskListN
 }
 
 const taskUpsert = `-- name: TaskUpsert :one
-INSERT INTO tasks (id, project_id, app, name, retry_policy, start_deadline)
+INSERT INTO tasks (id, project_id, app, name, retry_policy, timeout, start_deadline)
 VALUES ($1::uuid, $2::uuid, $3::text, $4::text, $5::jsonb,
-        $6::interval)
+        $6::interval, $7::interval)
 ON CONFLICT (project_id, app, name) DO UPDATE
 SET retry_policy       = EXCLUDED.retry_policy,
+    timeout            = EXCLUDED.timeout,
     start_deadline     = EXCLUDED.start_deadline,
     updated_at         = CASE
-                           WHEN (tasks.retry_policy, tasks.start_deadline)
+                           WHEN (tasks.retry_policy, tasks.timeout, tasks.start_deadline)
                                 IS DISTINCT FROM
-                                (EXCLUDED.retry_policy, EXCLUDED.start_deadline)
+                                (EXCLUDED.retry_policy, EXCLUDED.timeout, EXCLUDED.start_deadline)
                            THEN now()
                            ELSE tasks.updated_at
                          END,
@@ -225,6 +226,7 @@ type TaskUpsertParams struct {
 	App           string
 	Name          string
 	RetryPolicy   *json.RawMessage
+	Timeout       pgtype.Interval
 	StartDeadline pgtype.Interval
 }
 
@@ -235,6 +237,7 @@ func (q *Queries) TaskUpsert(ctx context.Context, db DBTX, arg TaskUpsertParams)
 		arg.App,
 		arg.Name,
 		arg.RetryPolicy,
+		arg.Timeout,
 		arg.StartDeadline,
 	)
 	var id uuid.UUID

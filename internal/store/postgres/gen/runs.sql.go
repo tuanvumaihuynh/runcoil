@@ -16,7 +16,7 @@ import (
 
 const runCreateInvoked = `-- name: RunCreateInvoked :one
 WITH t AS (
-    SELECT id, project_id, retry_policy, start_deadline
+    SELECT id, project_id, retry_policy, timeout, start_deadline
     FROM tasks
     WHERE project_id = $1::uuid
       AND CASE WHEN $2::uuid IS NULL
@@ -26,7 +26,7 @@ WITH t AS (
 ), created AS (
     INSERT INTO runs (id, created_at, project_id, task_id, source, status, input, config)
     SELECT $5::uuid, now(), t.project_id, t.id, 'invoke', 'queued', $6::bytea,
-           jsonb_build_object('retry', t.retry_policy)
+           jsonb_build_object('retry', t.retry_policy, 'timeout', t.timeout)
     FROM t
     RETURNING id, project_id, task_id
 ), queued AS (
@@ -58,8 +58,9 @@ type RunCreateInvokedParams struct {
 
 // One Run of the Task with the ID @task_id, or with no @task_id the Task named by @app and
 // @name, in the project, with @input. With no @delay it is queued at once; with one it
-// waits in run_delayed. config keeps the Task's retry policy, and the queue row its start
-// deadline, counted from when the Run is ready. No row: the project has no such Task.
+// waits in run_delayed. config keeps the Task's retry policy and timeout, and the queue
+// row its start deadline, counted from when the Run is ready. No row: the project has no
+// such Task.
 func (q *Queries) RunCreateInvoked(ctx context.Context, db DBTX, arg RunCreateInvokedParams) (uuid.UUID, error) {
 	row := db.QueryRow(ctx, runCreateInvoked,
 		arg.ProjectID,
@@ -78,7 +79,8 @@ func (q *Queries) RunCreateInvoked(ctx context.Context, db DBTX, arg RunCreateIn
 const runCreateScheduled = `-- name: RunCreateScheduled :exec
 WITH created AS (
     INSERT INTO runs (id, created_at, project_id, task_id, source, status, config)
-    SELECT v.id, now(), t.project_id, t.id, 'schedule', 'queued', jsonb_build_object('retry', t.retry_policy)
+    SELECT v.id, now(), t.project_id, t.id, 'schedule', 'queued',
+           jsonb_build_object('retry', t.retry_policy, 'timeout', t.timeout)
     FROM (SELECT unnest($1::uuid[]) AS id, unnest($3::uuid[]) AS task_id) AS v
     JOIN tasks t ON t.id = v.task_id
     RETURNING id, project_id, task_id
@@ -97,9 +99,9 @@ type RunCreateScheduledParams struct {
 	TaskIds          []uuid.UUID
 }
 
-// One queued Run per schedule tick, with no input. config keeps the Task's retry policy,
-// and the queue row its start deadline, as they are now; @start_deadline_ats is the
-// deadline of a Task that sets none.
+// One queued Run per schedule tick, with no input. config keeps the Task's retry policy
+// and timeout, and the queue row its start deadline, as they are now; @start_deadline_ats
+// is the deadline of a Task that sets none.
 func (q *Queries) RunCreateScheduled(ctx context.Context, db DBTX, arg RunCreateScheduledParams) error {
 	_, err := db.Exec(ctx, runCreateScheduled, arg.Ids, arg.StartDeadlineAts, arg.TaskIds)
 	return err
@@ -109,17 +111,18 @@ const runFinish = `-- name: RunFinish :one
 WITH released AS (
     DELETE FROM run_leases
     WHERE run_id = $5::uuid AND lease_epoch = $6::bigint AND worker_id = $7::uuid
-    RETURNING run_id
+    RETURNING run_id, cancel_reason
 )
 UPDATE runs r
-SET status        = $1::text,
-    output        = $2::bytea,
-    error_code    = $3::text,
-    error_message = $4::text,
+SET status        = CASE WHEN released.cancel_reason = 'timeout' THEN 'failed' ELSE $1::text END,
+    output        = CASE WHEN released.cancel_reason IS NULL THEN $2::bytea END,
+    error_code    = CASE WHEN released.cancel_reason = 'timeout' THEN 'timeout' ELSE $3::text END,
+    error_message = CASE WHEN released.cancel_reason = 'timeout' THEN 'the attempt ran past the timeout of its Task'
+                         ELSE $4::text END,
     ended_at      = now()
 FROM released
 WHERE r.id = released.run_id
-RETURNING r.id
+RETURNING r.status, r.error_code
 `
 
 type RunFinishParams struct {
@@ -132,9 +135,15 @@ type RunFinishParams struct {
 	WorkerID     uuid.UUID
 }
 
-// Ends the attempt that holds the lease. No row: the lease is not this attempt's, or the
-// Run already ended.
-func (q *Queries) RunFinish(ctx context.Context, db DBTX, arg RunFinishParams) (uuid.UUID, error) {
+type RunFinishRow struct {
+	Status    string
+	ErrorCode *string
+}
+
+// Ends the attempt that holds the lease. A pending cancel decides the result whatever
+// the worker sends: a timeout fails the Run with timeout, and the worker's output or error
+// is dropped. No row: the lease is not this attempt's, or the Run already ended.
+func (q *Queries) RunFinish(ctx context.Context, db DBTX, arg RunFinishParams) (RunFinishRow, error) {
 	row := db.QueryRow(ctx, runFinish,
 		arg.Status,
 		arg.Output,
@@ -144,9 +153,9 @@ func (q *Queries) RunFinish(ctx context.Context, db DBTX, arg RunFinishParams) (
 		arg.LeaseEpoch,
 		arg.WorkerID,
 	)
-	var id uuid.UUID
-	err := row.Scan(&id)
-	return id, err
+	var i RunFinishRow
+	err := row.Scan(&i.Status, &i.ErrorCode)
+	return i, err
 }
 
 const runGetStatus = `-- name: RunGetStatus :one

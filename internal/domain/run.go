@@ -39,6 +39,7 @@ const (
 	FailureCodeStartDeadline      FailureCode = "start_deadline"
 	FailureCodeOutputNotEncodable FailureCode = "output_not_encodable"
 	FailureCodeOutputTooLarge     FailureCode = "output_too_large"
+	FailureCodeTimeout            FailureCode = "timeout"
 )
 
 // Retriable reports whether a failure of this code may be tried again. A panic and an
@@ -71,15 +72,24 @@ type Assign struct {
 }
 
 // RunResult is how the handler of an attempt ended, as the worker reports it: an output,
-// or a failure.
+// a failure, or Cancelled when the handler stopped after a cancel.
 type RunResult struct {
-	Output  []byte
-	Failure *Failure
+	Output    []byte
+	Failure   *Failure
+	Cancelled bool
 }
 
 // End is how the result ends the Run. A failure that carries a Step's ID is that Step's
-// final error, so the Run fails with step_failed.
+// final error, so the Run fails with step_failed. A pending cancel overrides End in the
+// store; Cancelled without one is an error.
 func (r RunResult) End() RunEnd {
+	if r.Cancelled {
+		return RunEnd{Status: RunStatusFailed, Failure: &Failure{
+			Code:    FailureCodeError,
+			Message: "the worker stopped the handler, but the server asked for no cancel",
+		}}
+	}
+
 	if r.Failure == nil {
 		return RunEnd{Status: RunStatusSucceeded, Output: r.Output}
 	}
@@ -97,6 +107,21 @@ type RunEnd struct {
 	Status  RunStatus
 	Output  []byte
 	Failure *Failure
+}
+
+// FinishedRun is how FinishRun left the Run. Ended is false when the Run had already
+// ended; otherwise Status and Code are what the Run ended with, which a pending cancel
+// may have decided in place of the worker's result.
+type FinishedRun struct {
+	Ended  bool
+	Status RunStatus
+	Code   *FailureCode
+}
+
+// LeaseCancel is an attempt the server asked its worker to stop.
+type LeaseCancel struct {
+	WorkerID uuid.UUID
+	Lease    Lease
 }
 
 // RunFilter picks the Runs a list holds. An empty Statuses and a nil TaskID match every

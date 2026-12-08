@@ -101,20 +101,26 @@ describe("stepState", () => {
 describe("wakeText", () => {
   const slept = step("cool-off", { kind: "sleep", wakeAt: "2026-11-16T08:00:10Z" });
 
-  it("says a Run still asleep past its wake time wakes, not woke", () => {
+  it("says a Run still asleep past its wake time wakes", () => {
     expect(
       wakeText(run({ waiting: { ...sleeping, readyAt: slept.wakeAt! }, steps: [slept] }), slept),
-    ).toBe("Wakes");
+    ).toBe("Wakes at");
   });
 
-  it("says woke once a later Step is recorded", () => {
-    expect(wakeText(run({ steps: [slept, step("charge")] }), slept)).toBe("Woke");
+  it("does not pass the scheduled time off as the wake", () => {
+    expect(wakeText(run({ steps: [slept, step("charge")] }), slept)).toBe("Scheduled to wake at");
+  });
+
+  it("does not leave a wake due on a Run that succeeded right after its sleep", () => {
+    expect(
+      wakeText(run({ status: "succeeded", endedAt: now.toISOString(), steps: [slept] }), slept),
+    ).toBe("Scheduled to wake at");
   });
 
   it("does not claim a wake for a Run that ended while it slept", () => {
     expect(
       wakeText(run({ status: "failed", endedAt: now.toISOString(), steps: [slept] }), slept),
-    ).toBe("Wake due");
+    ).toBe("Scheduled to wake at");
   });
 });
 

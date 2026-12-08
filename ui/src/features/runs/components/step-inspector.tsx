@@ -122,7 +122,7 @@ function StepResult({ run, step }: { run: Run; step: Step }) {
   if (step.kind === "sleep" && step.wakeAt !== undefined) {
     return (
       <p className="text-sm">
-        {wakeText(run, step)} at {formatDateTime(step.wakeAt)}
+        {wakeText(run, step)} {formatDateTime(step.wakeAt)}
       </p>
     );
   }

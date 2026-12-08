@@ -1,7 +1,8 @@
 -- name: WaitResolveForEvents :many
 -- Runs after EventKeysLock, so it sees every wait committed on those keys. The batch only
--- picks the waits: each takes the earliest matching Event stored, which another batch may
--- hold. Its Step is stored with the payload and the Run goes back to the queue.
+-- picks the waits: each takes the earliest matching Event stored by its deadline, which
+-- another batch may hold. Its Step is stored with the payload and the Run goes back to
+-- the queue.
 WITH ev AS (
     SELECT project_id, name, key, created_at
     FROM events
@@ -13,14 +14,14 @@ WITH ev AS (
         SELECT e.payload
         FROM events e
         WHERE e.project_id = w.project_id AND e.name = w.event_name AND e.key = w.event_key
-          AND e.created_at >= w.since
+          AND e.created_at >= w.since AND e.created_at <= w.deadline_at
         ORDER BY e.created_at, e.id
         LIMIT 1
     ) first
     WHERE EXISTS (
         SELECT 1 FROM ev
         WHERE ev.project_id = w.project_id AND ev.name = w.event_name AND ev.key = w.event_key
-          AND ev.created_at >= w.since
+          AND ev.created_at >= w.since AND ev.created_at <= w.deadline_at
     )
 ), resolved AS (
     DELETE FROM run_waits w

@@ -38,15 +38,9 @@ export function sleepingStepId(run: Run): string | undefined {
     : undefined;
 }
 
-export function wakeText(run: Run, step: Step): "Wakes" | "Woke" | "Wake due" {
-  if (step.id === sleepingStepId(run)) {
-    return "Wakes";
-  }
-
-  const index = run.steps.findIndex((recorded) => recorded.id === step.id);
-  const movedOn = index !== -1 && index < run.steps.length - 1;
-
-  return movedOn || !hasRunEnded(run.status) ? "Woke" : "Wake due";
+// wakeAt is when the sleep was due to end; the Run may wake later.
+export function wakeText(run: Run, step: Step): "Wakes at" | "Scheduled to wake at" {
+  return step.id === sleepingStepId(run) ? "Wakes at" : "Scheduled to wake at";
 }
 
 export function stepState(run: Run, step: Step): { label: string; tone: StatusTone } {

@@ -253,7 +253,8 @@ func TestIntegrationWaitLooksBack(t *testing.T) {
 		f.wait(workerID, lease, "pending", time.Hour)
 		f.send(f.event("payment.settled", "pending", `"late"`))
 		f.exec(`UPDATE run_waits SET since = now() - interval '2 seconds', deadline_at = now() - interval '1 second' WHERE run_id = $1`, lease.RunID)
-		f.exec(`UPDATE events SET created_at = now() - interval '1500 milliseconds' WHERE key = 'pending'`)
+		f.exec(`UPDATE events SET created_at = (SELECT deadline_at FROM run_waits WHERE run_id = $1) - interval '500 milliseconds'
+		        WHERE key = 'pending'`, lease.RunID)
 
 		_, err := f.store.ExpireWaits(context.Background(), 500)
 		require.NoError(t, err)
@@ -263,6 +264,23 @@ func TestIntegrationWaitLooksBack(t *testing.T) {
 		assert.Equal(t, "succeeded", st.Status)
 		assert.JSONEq(t, `"late"`, string(st.Output))
 		assert.Equal(t, "queue", f.table(lease.RunID))
+	})
+
+	t.Run("an Event stored after the deadline does not resolve the wait, whichever runs first", func(t *testing.T) {
+		lease := f.leasedRun(workerID)
+		f.wait(workerID, lease, "after", time.Hour)
+		f.exec(`UPDATE run_waits SET since = now() - interval '2 seconds', deadline_at = now() - interval '1 second' WHERE run_id = $1`, lease.RunID)
+		f.send(f.event("payment.settled", "after", `"after"`))
+
+		f.process()
+		assert.Equal(t, "waits", f.table(lease.RunID))
+
+		_, err := f.store.ExpireWaits(context.Background(), 500)
+		require.NoError(t, err)
+
+		st, ok := f.step(lease.RunID, "settled")
+		require.True(t, ok)
+		assert.Equal(t, "timed_out", st.Status)
 	})
 
 	t.Run("an Event with no key goes to no inbox", func(t *testing.T) {

@@ -132,7 +132,8 @@ type LeaseFinalizeUnackedCancelsParams struct {
 }
 
 // At most @batch_size attempts whose worker did not answer their cancel within @grace end
-// their Runs on the server. A late call from the worker gets STALE_LEASE.
+// their Runs on the server. A late CompleteStep gets STALE_LEASE; a late CompleteRun
+// changes nothing.
 func (q *Queries) LeaseFinalizeUnackedCancels(ctx context.Context, db DBTX, arg LeaseFinalizeUnackedCancelsParams) ([]uuid.UUID, error) {
 	rows, err := db.Query(ctx, leaseFinalizeUnackedCancels, arg.Grace, arg.BatchSize)
 	if err != nil {

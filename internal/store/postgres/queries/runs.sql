@@ -69,14 +69,18 @@ JOIN (SELECT unnest(@ids::uuid[]) AS id, unnest(@start_deadline_ats::timestamptz
   ON v.id = c.id;
 
 -- name: RunCreateInvoked :one
--- One Run of the Task named by @app and @name in the project, with @input. With no
--- @delay it is queued at once; with one it waits in run_delayed. config keeps the Task's
--- retry policy, and the queue row its start deadline, counted from when the Run is ready.
--- No row: the project has no such Task.
+-- One Run of the Task with the ID @task_id, or with no @task_id the Task named by @app and
+-- @name, in the project, with @input. With no @delay it is queued at once; with one it
+-- waits in run_delayed. config keeps the Task's retry policy, and the queue row its start
+-- deadline, counted from when the Run is ready. No row: the project has no such Task.
 WITH t AS (
     SELECT id, project_id, retry_policy, start_deadline
     FROM tasks
-    WHERE project_id = @project_id::uuid AND app = @app::text AND name = @name::text
+    WHERE project_id = @project_id::uuid
+      AND CASE WHEN sqlc.narg(task_id)::uuid IS NULL
+               THEN app = @app::text AND name = @name::text
+               ELSE id = sqlc.narg(task_id)::uuid
+          END
 ), created AS (
     INSERT INTO runs (id, created_at, project_id, task_id, source, status, input, config)
     SELECT @id::uuid, now(), t.project_id, t.id, 'invoke', 'queued', sqlc.narg(input)::bytea,

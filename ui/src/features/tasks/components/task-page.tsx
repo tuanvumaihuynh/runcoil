@@ -16,6 +16,7 @@ import { RunStatusFilter } from "@/features/runs/components/run-status-filter";
 import { StatusLabel } from "@/features/runs/components/run-status";
 import { RunsTable } from "@/features/runs/components/runs-table";
 import type { RunStatus } from "@/features/runs/status";
+import { InvokeTaskDialog } from "@/features/tasks/components/invoke-task-dialog";
 import { cronWords } from "@/features/tasks/cron";
 import { delaysText, maxAttemptsText, retrySummary } from "@/features/tasks/retry-text";
 import { useTask } from "@/features/tasks/queries";
@@ -23,12 +24,14 @@ import { noLiveWorkerSince } from "@/features/tasks/worker-warning";
 import { useNow } from "@/hooks/use-now";
 import { ApiError } from "@/lib/api-errors";
 import { formatDateTime, formatTimeAgo } from "@/lib/format";
+import { hasPermission } from "@/lib/permissions";
 import { shortId } from "@/lib/short-id";
 
 type TaskSchedule = components["schemas"]["TaskSchedule"];
+type ProjectAccess = components["schemas"]["ProjectAccess"];
 
 type TaskPageProps = {
-  projectId: string;
+  project: ProjectAccess;
   taskId: string;
 };
 
@@ -166,7 +169,8 @@ function WorkersCard({ workers, now }: { workers: TaskWorker[]; now: Date }) {
   );
 }
 
-export function TaskPage({ projectId, taskId }: TaskPageProps) {
+export function TaskPage({ project, taskId }: TaskPageProps) {
+  const projectId = project.id;
   const query = useTask(projectId, taskId);
   const { data: task } = query;
   const now = useNow();
@@ -216,6 +220,11 @@ export function TaskPage({ projectId, taskId }: TaskPageProps) {
         description="Check this Task's schedule, the Workers that serve it, and its Runs."
         describeInTooltip
         trailing={<IdChip id={task.id} />}
+        actions={
+          hasPermission(project.permissions, "tasks:invoke") && (
+            <InvokeTaskDialog projectId={projectId} task={task} />
+          )
+        }
         meta={
           <p className="mt-1 flex flex-wrap items-center gap-x-5 gap-y-1 text-sm text-muted-foreground">
             {schedule !== undefined && (

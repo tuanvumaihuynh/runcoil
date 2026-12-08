@@ -24,15 +24,17 @@ import (
 const invalidRequestMessage = "request is not valid"
 
 // ValidateRequest refuses a request that does not match spec, whose paths sit under
-// prefix.
+// prefix. The handlers read the body as it was sent, not as the validator decoded it,
+// so a JSON value they keep, such as a Run's input, keeps its bytes.
 func ValidateRequest(spec *openapi3.T, prefix string) func(http.Handler) http.Handler {
 	return nethttpmiddleware.OapiRequestValidatorWithOptions(spec, &nethttpmiddleware.Options{
 		Options: openapi3filter.Options{
 			AuthenticationFunc: openapi3filter.NoopAuthenticationFunc,
 		},
-		ErrorHandlerWithOpts: handleValidationError,
-		DoNotValidateServers: true,
-		Prefix:               prefix,
+		ErrorHandlerWithOpts:  handleValidationError,
+		DoNotValidateServers:  true,
+		DiscardValidatedValue: true,
+		Prefix:                prefix,
 	})
 }
 

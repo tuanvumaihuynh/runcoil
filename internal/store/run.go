@@ -20,13 +20,14 @@ type RunStore interface {
 	InvokeTask(ctx context.Context, params InvokeTaskParams) (uuid.UUID, error)
 }
 
-// InvokeTaskParams is a new Run of the Task named by App and Task in a project. Input is
-// nil for a Run with no input; with Delay the Run waits that long before it is ready.
-// With an IdempotencyKey, the key is held for KeyTTL, and a later call with the same key
-// returns the Run the key made.
+// InvokeTaskParams is a new Run of the Task with the ID TaskID, or with no TaskID the Task
+// named by App and Task, in a project. Input is nil for a Run with no input; with Delay
+// the Run waits that long before it is ready. With an IdempotencyKey, the key is held for
+// KeyTTL, and a later call with the same key returns the Run the key made.
 type InvokeTaskParams struct {
 	ID             uuid.UUID
 	ProjectID      uuid.UUID
+	TaskID         *uuid.UUID
 	App            string
 	Task           string
 	Input          []byte

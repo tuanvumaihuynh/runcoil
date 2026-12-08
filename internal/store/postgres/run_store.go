@@ -491,6 +491,7 @@ func (s *Store) InvokeTask(ctx context.Context, params store.InvokeTaskParams) (
 
 		id, err := s.queries.RunCreateInvoked(ctx, tx, gen.RunCreateInvokedParams{
 			ProjectID: params.ProjectID,
+			TaskID:    params.TaskID,
 			App:       params.App,
 			Name:      params.Task,
 			ID:        params.ID,

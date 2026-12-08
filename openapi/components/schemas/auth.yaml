@@ -186,6 +186,7 @@ Permission:
     - runs:read
     - runs:cancel
     - tasks:read
+    - tasks:invoke
     - schedules:write
     - workers:read
     - members:read

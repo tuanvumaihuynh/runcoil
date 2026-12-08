@@ -119,6 +119,10 @@ func taskDefinitionToProto(t *task) *runcoilv1.TaskDefinition {
 		def.StartDeadline = durationpb.New(*d)
 	}
 
+	if d := t.cfg.timeout; d != nil {
+		def.Timeout = durationpb.New(*d)
+	}
+
 	if s := t.cfg.schedule; s != nil {
 		def.Schedule = &runcoilv1.Schedule{Cron: s.cron, Overlap: runcoilv1.OverlapPolicy_OVERLAP_POLICY_SKIP}
 		if s.allowOverlap {

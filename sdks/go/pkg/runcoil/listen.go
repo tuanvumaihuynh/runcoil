@@ -173,6 +173,11 @@ func (w *Worker) handle(ctx context.Context, msg *runcoilv1.ListenResponse) {
 	}
 
 	if c := msg.GetCancel(); c != nil {
+		if c.GetReason() == runcoilv1.Cancel_REASON_TIMEOUT {
+			w.timeOut(ctx, c.GetLease())
+			return
+		}
+
 		w.abandon(ctx, c.GetLease())
 	}
 }
@@ -195,7 +200,7 @@ func (w *Worker) accept(ctx context.Context, assign *runcoilv1.Assign) {
 		held.end()
 	}
 
-	attemptCtx, cancel := context.WithCancel(context.Background())
+	attemptCtx, cancel := context.WithCancelCause(context.Background())
 	a := &attempt{
 		runID: lease.GetRunId(),
 		epoch: lease.GetEpoch(),
@@ -212,7 +217,7 @@ func (w *Worker) accept(ctx context.Context, assign *runcoilv1.Assign) {
 	st.App = w.app
 	st.TaskName = assign.GetTaskName()
 	st.Logger = a.logger
-	st.Open = a.open
+	st.Open = a.mayGoOn
 	st.Report = func(_ context.Context, r runstate.StepReport) (runstate.Record, bool) {
 		return w.recordStep(a, r)
 	}
@@ -256,4 +261,20 @@ func (w *Worker) abandon(ctx context.Context, lease *runcoilv1.Lease) {
 
 	a.logger.InfoContext(ctx, "attempt taken back by the server")
 	a.end()
+}
+
+// timeOut stops the handler of a held attempt that ran past its Task's timeout. The
+// attempt answers the cancel once its handler returns. A repeated cancel does nothing.
+func (w *Worker) timeOut(ctx context.Context, lease *runcoilv1.Lease) {
+	w.mu.Lock()
+	a := w.attempts[lease.GetRunId()]
+	w.mu.Unlock()
+
+	if a == nil || a.epoch != lease.GetEpoch() {
+		return
+	}
+
+	if a.timeOut() {
+		a.logger.WarnContext(ctx, "run cancelled by the server: past its task's timeout")
+	}
 }

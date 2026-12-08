@@ -126,6 +126,17 @@ worker.NewTask("cleanup", runcoil.HandlerFunc(cleanup),
 Inside a Step, `retry.NonRetriable(err)` fails at once, and `retry.After(err, d)` waits
 `d` before the next try.
 
+## Timeouts
+
+`runcoil.Timeout(d)` bounds each attempt of a Task. Past it the handler's context is
+cancelled with the cause `runcoil.ErrTimeout`, and the Run fails with `timeout`:
+
+```go
+worker.NewTask("sync-inventory", runcoil.HandlerFunc(syncInventory),
+	runcoil.Timeout(5*time.Minute),
+)
+```
+
 ## Learn more
 
 - [Steps](https://docs.runcoil.dev/concepts/steps/): replay, Step IDs, and the rules a

@@ -240,6 +240,49 @@ func TestLeaseLostStopsTheHandler(t *testing.T) {
 	assert.Empty(t, steps, "a Step of a lost attempt is not reported")
 }
 
+func TestATimeoutStopsTheHandlerAndAnswersTheCancel(t *testing.T) {
+	f, url := newFakeServer(t)
+	st := newFakeStream()
+	f.streams <- st
+
+	running := make(chan struct{})
+	cause := make(chan error, 1)
+	startWorker(t, url, map[string]Handler{
+		"order": HandlerFunc(func(ctx context.Context, _ orderInput) (orderOutput, error) {
+			_, err := step.Do(ctx, "charge", func(ctx context.Context) (string, error) {
+				close(running)
+				<-ctx.Done()
+				cause <- context.Cause(ctx)
+
+				return "", ctx.Err()
+			})
+			if err != nil {
+				return orderOutput{}, err
+			}
+
+			_, err = step.Do(ctx, "email", func(context.Context) (string, error) { return "sent", nil })
+
+			return orderOutput{}, err
+		}),
+	})
+
+	st.send <- assignMsg("run-1", 3, "order", `{}`)
+	<-running
+
+	st.send <- timeoutMsg("run-1", 3)
+	st.send <- timeoutMsg("run-1", 3)
+
+	run := f.waitRun(t)
+	assert.NotNil(t, run.GetCancelled(), "the answer to the cancel")
+	assert.Equal(t, int64(3), run.GetLease().GetEpoch())
+	assert.ErrorIs(t, <-cause, ErrTimeout)
+
+	f.noRun(t)
+
+	_, _, _, steps := f.snapshot()
+	assert.Empty(t, steps, "no Step is reported after a timeout")
+}
+
 func TestReconnectReportsTheRunningAttempts(t *testing.T) {
 	f, url := newFakeServer(t)
 	first, second := newFakeStream(), newFakeStream()
@@ -512,6 +555,36 @@ func TestAStaleStepEndsTheAttempt(t *testing.T) {
 	assert.Len(t, steps, 1, "a stale Step report is not sent again")
 }
 
+func TestARunCancelledBeforeItsCancelArrivesEndsTheAttempt(t *testing.T) {
+	f, url := newFakeServer(t)
+	st := newFakeStream()
+	f.streams <- st
+
+	cancelled := codedError(t, connect.CodeFailedPrecondition, runcoilv1.ErrorCode_ERROR_CODE_RUN_CANCELLED, "run was cancelled")
+	f.set(func(f *fakeServer) {
+		f.stepAnswer = func(*runcoilv1.CompleteStepRequest) (*runcoilv1.CompleteStepResponse, error) { return nil, cancelled }
+	})
+
+	cause := make(chan error, 1)
+	startWorker(t, url, map[string]Handler{
+		"order": HandlerFunc(func(ctx context.Context, _ orderInput) (orderOutput, error) {
+			go func() {
+				<-ctx.Done()
+				cause <- context.Cause(ctx)
+			}()
+
+			_, err := step.Do(ctx, "charge", func(context.Context) (int, error) { return 1, nil })
+
+			return orderOutput{}, err
+		}),
+	})
+
+	st.send <- assignMsg("run-1", 1, "order", `{}`)
+
+	f.noRun(t)
+	assert.ErrorIs(t, <-cause, ErrTimeout)
+}
+
 func TestAssignsOfTheSameRun(t *testing.T) {
 	f, url := newFakeServer(t)
 	st := newFakeStream()
@@ -598,7 +671,7 @@ func TestAnEndedAttemptNeverStartsItsHandler(t *testing.T) {
 			return orderOutput{}, nil
 		})
 
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancelCause(context.Background())
 		a := &attempt{runID: "run-1", epoch: 1, logger: w.logger, ctx: ctx, cancel: cancel}
 		a.end()
 
@@ -733,6 +806,7 @@ func TestRegisterCarriesTheTaskOptions(t *testing.T) {
 	require.NoError(t, w.NewTask("charge", h,
 		Retry(retry.Policy{MaxAttempts: 5, Delays: []time.Duration{time.Second, time.Minute}}),
 		StartDeadline(10*time.Minute),
+		Timeout(time.Hour),
 		Cron("0 2 * * *", AllowOverlap()),
 	))
 	require.NoError(t, w.NewTask("plain", h, Cron("*/10 * * * * *")))
@@ -749,6 +823,8 @@ func TestRegisterCarriesTheTaskOptions(t *testing.T) {
 	assert.Equal(t, []time.Duration{time.Second, time.Minute},
 		[]time.Duration{defs[0].GetRetry().GetDelays()[0].AsDuration(), defs[0].GetRetry().GetDelays()[1].AsDuration()})
 	assert.Equal(t, 10*time.Minute, defs[0].GetStartDeadline().AsDuration())
+	assert.Equal(t, time.Hour, defs[0].GetTimeout().AsDuration())
+	assert.Nil(t, defs[1].GetTimeout(), "no timeout")
 	assert.Equal(t, "0 2 * * *", defs[0].GetSchedule().GetCron())
 	assert.Equal(t, runcoilv1.OverlapPolicy_OVERLAP_POLICY_ALLOW, defs[0].GetSchedule().GetOverlap())
 	assert.Nil(t, defs[1].GetRetry(), "no policy: the server's default")
@@ -774,6 +850,8 @@ func TestNewTaskValidatesItsOptions(t *testing.T) {
 		`new task "c": start deadline must be greater than 0, got -1s`)
 	assert.EqualError(t, w.NewTask("d", h, StartDeadline(0)),
 		`new task "d": start deadline must be greater than 0, got 0s`)
+	assert.EqualError(t, w.NewTask("g", h, Timeout(0)),
+		`new task "g": timeout must be at least 1ms, got 0s`)
 	assert.EqualError(t, w.NewTask("e", h, Cron("0 * * * *"), Cron("30 * * * *")),
 		`new task "e": a task has at most one schedule: declare another task on the same handler for another cron`)
 	assert.EqualError(t, w.NewTask("f", h, Cron("  ")),

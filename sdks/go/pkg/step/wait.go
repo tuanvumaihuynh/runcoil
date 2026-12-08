@@ -147,14 +147,6 @@ func SendEvent(ctx context.Context, id string, e Event) (string, error) {
 		return "", fmt.Errorf("step %q: %w", id, err)
 	}
 
-	var payload []byte
-	if e.Data != nil {
-		var err error
-		if payload, err = json.Marshal(e.Data); err != nil {
-			return "", fmt.Errorf("step %q: encode event data: %w", id, err)
-		}
-	}
-
 	stepID, err := nextStepID(ctx, st, id)
 	if err != nil {
 		return "", err
@@ -162,6 +154,13 @@ func SendEvent(ctx context.Context, id string, e Event) (string, error) {
 
 	rec, ok := st.Lookup(stepID)
 	if !ok || rec.Type != runstate.TypeSend {
+		var payload []byte
+		if e.Data != nil {
+			if payload, err = json.Marshal(e.Data); err != nil {
+				return "", fmt.Errorf("step %q: encode event data: %w", id, err)
+			}
+		}
+
 		rec, ok = st.Send(ctx, runstate.SendRequest{StepID: stepID, EventName: e.Name, EventKey: e.Key, Payload: payload})
 		if !ok || !st.Open() {
 			runstate.Unwind()

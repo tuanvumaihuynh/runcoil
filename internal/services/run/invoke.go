@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 	"uuid"
 
@@ -39,6 +40,10 @@ func (s *Service) InvokeTask(ctx context.Context, params services.InvokeTaskPara
 
 	if input != nil && !json.Valid(input) {
 		return uuid.Nil(), ErrInputNotJSON
+	}
+
+	if params.IdempotencyKey != nil && strings.ContainsRune(*params.IdempotencyKey, 0) {
+		return uuid.Nil(), ErrKeyHasNUL
 	}
 
 	runID, err := s.runStore.InvokeTask(ctx, store.InvokeTaskParams{

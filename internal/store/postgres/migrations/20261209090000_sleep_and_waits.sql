@@ -50,6 +50,10 @@ ALTER TABLE idempotency_keys
     DROP CONSTRAINT idempotency_keys_scope_check,
     ADD CONSTRAINT idempotency_keys_scope_check CHECK (scope IN ('invoke'));
 
+UPDATE runs
+SET status = 'failed', error_code = 'error',
+    error_message = 'the server was rolled back to a version without Event waits', ended_at = now()
+WHERE id IN (SELECT run_id FROM run_waits);
 DROP TABLE run_waits;
 DROP TABLE event_inbox;
 DROP TABLE events;

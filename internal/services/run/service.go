@@ -17,6 +17,8 @@ var (
 	ErrInvalidPageToken = apperr.Invalid(apperr.CodeInvalidRequest, "page token is not valid").WithDetail("field", "pageToken")
 	ErrTaskNotFound     = apperr.NotFound(apperr.CodeTaskNotFound, "task not found")
 	ErrInputNotJSON     = apperr.Invalid(apperr.CodeInvalidRequest, "input is not JSON").WithDetail("field", "input")
+	ErrKeyHasNUL        = apperr.Invalid(apperr.CodeInvalidRequest, "idempotency key must not contain a NUL byte").
+				WithDetail("field", "idempotencyKey")
 )
 
 // Config is the configuration of the run service.

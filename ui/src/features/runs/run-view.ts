@@ -123,9 +123,8 @@ export function runStateText(run: Run, now: Date): string | undefined {
   }
 
   // Only the first sentence: the start deadline note is too long for one line.
-  const detail = entry.detail
-    ?.split(". It ")[0]
-    ?.replace(/^(For|Wakes) /, (word) => word.toLowerCase());
+  const first = run.waiting?.reason === "worker" ? entry.detail?.split(". It ")[0] : entry.detail;
+  const detail = first?.replace(/^(For|Wakes) /, (word) => word.toLowerCase());
 
   return detail === undefined ? entry.title : `${entry.title} · ${detail}`;
 }

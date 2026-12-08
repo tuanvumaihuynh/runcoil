@@ -1,20 +1,27 @@
 -- name: WaitResolveForEvents :many
--- Runs after EventKeysLock, so it sees every wait committed on those keys. Each wait takes
--- the earliest matching Event of the batch; its Step is stored with the payload and the Run
--- goes back to the queue.
+-- Runs after EventKeysLock, so it sees every wait committed on those keys. The batch only
+-- picks the waits: each takes the earliest matching Event stored, which another batch may
+-- hold. Its Step is stored with the payload and the Run goes back to the queue.
 WITH ev AS (
-    SELECT id, project_id, name, key, created_at, payload
+    SELECT project_id, name, key, created_at
     FROM events
     WHERE id = ANY (@event_ids::uuid[]) AND key IS NOT NULL
 ), hit AS (
-    SELECT DISTINCT ON (w.run_id)
-           w.run_id, ev.payload
+    SELECT w.run_id, first.payload
     FROM run_waits w
-    JOIN ev ON ev.project_id = w.project_id
-           AND ev.name = w.event_name
-           AND ev.key = w.event_key
-           AND ev.created_at >= w.since
-    ORDER BY w.run_id, ev.created_at, ev.id
+    CROSS JOIN LATERAL (
+        SELECT e.payload
+        FROM events e
+        WHERE e.project_id = w.project_id AND e.name = w.event_name AND e.key = w.event_key
+          AND e.created_at >= w.since
+        ORDER BY e.created_at, e.id
+        LIMIT 1
+    ) first
+    WHERE EXISTS (
+        SELECT 1 FROM ev
+        WHERE ev.project_id = w.project_id AND ev.name = w.event_name AND ev.key = w.event_key
+          AND ev.created_at >= w.since
+    )
 ), resolved AS (
     DELETE FROM run_waits w
     WHERE w.run_id IN (SELECT run_id FROM hit)
@@ -36,9 +43,10 @@ FROM resolved
 RETURNING run_id;
 
 -- name: WaitExpire :many
--- At most @batch_size waits past their deadline: the Step is stored as timed out and the
--- Run goes back to the queue. It races WaitResolveForEvents for the run_waits row; the
--- first to delete it wins, and the other no longer sees it.
+-- At most @batch_size waits past their deadline go back to the queue. A wait whose Event
+-- was stored before the deadline, but which no processor has reached yet, takes it;
+-- the others are stored as timed out. It races WaitResolveForEvents for the run_waits row;
+-- the first to delete it wins, and the other no longer sees it.
 WITH due AS (
     DELETE FROM run_waits
     WHERE run_id IN (
@@ -48,11 +56,23 @@ WITH due AS (
         LIMIT @batch_size::integer
         FOR UPDATE SKIP LOCKED
     )
-    RETURNING run_id, project_id, task_id, step_id, lost_count
-), recorded AS (
-    INSERT INTO steps (run_id, step_id, kind, status)
-    SELECT run_id, step_id, 'wait', 'timed_out'
+    RETURNING run_id, project_id, task_id, step_id, event_name, event_key, since, deadline_at, lost_count
+), outcome AS (
+    SELECT due.run_id, due.project_id, due.task_id, due.step_id, due.lost_count,
+           first.id AS event_id, first.payload
     FROM due
+    LEFT JOIN LATERAL (
+        SELECT e.id, e.payload
+        FROM events e
+        WHERE e.project_id = due.project_id AND e.name = due.event_name AND e.key = due.event_key
+          AND e.created_at >= due.since AND e.created_at <= due.deadline_at
+        ORDER BY e.created_at, e.id
+        LIMIT 1
+    ) first ON true
+), recorded AS (
+    INSERT INTO steps (run_id, step_id, kind, status, output)
+    SELECT run_id, step_id, 'wait', CASE WHEN event_id IS NULL THEN 'timed_out' ELSE 'succeeded' END, payload
+    FROM outcome
     ON CONFLICT (run_id, step_id) DO UPDATE
         SET kind = EXCLUDED.kind, status = EXCLUDED.status, output = EXCLUDED.output,
             error_code = EXCLUDED.error_code, error_message = EXCLUDED.error_message,
@@ -61,5 +81,5 @@ WITH due AS (
 )
 INSERT INTO run_queue (run_id, project_id, task_id, ready_at, lost_count)
 SELECT run_id, project_id, task_id, now(), lost_count
-FROM due
+FROM outcome
 RETURNING run_id;

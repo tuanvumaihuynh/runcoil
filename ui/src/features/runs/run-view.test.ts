@@ -222,6 +222,12 @@ describe("runStateText", () => {
     );
   });
 
+  it("keeps the whole detail of an Event wait whose key holds a sentence break", () => {
+    expect(runStateText(run({ waiting: { ...waitingForEvent, eventKey: "a. It b" } }), now)).toBe(
+      "Waiting for payment.settled · Key a. It b · times out in 9m",
+    );
+  });
+
   it("keeps only the first sentence of a wait for a Worker", () => {
     const value = run({
       status: "queued",

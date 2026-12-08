@@ -233,6 +233,38 @@ func TestIntegrationWaitLooksBack(t *testing.T) {
 		assert.JSONEq(t, `"first"`, string(st.Output))
 	})
 
+	t.Run("a wait takes the earliest Event stored, even one another batch holds", func(t *testing.T) {
+		lease := f.leasedRun(workerID)
+		f.wait(workerID, lease, "held", time.Hour)
+		first := f.event("payment.settled", "held", `"first"`)
+		f.send(first)
+		f.send(f.event("payment.settled", "held", `"second"`))
+		f.exec(`DELETE FROM event_inbox WHERE event_id = $1`, first.ID)
+
+		f.process()
+
+		st, ok := f.step(lease.RunID, "settled")
+		require.True(t, ok)
+		assert.JSONEq(t, `"first"`, string(st.Output))
+	})
+
+	t.Run("an expiry takes an Event stored before the deadline that no processor reached", func(t *testing.T) {
+		lease := f.leasedRun(workerID)
+		f.wait(workerID, lease, "pending", time.Hour)
+		f.send(f.event("payment.settled", "pending", `"late"`))
+		f.exec(`UPDATE run_waits SET since = now() - interval '2 seconds', deadline_at = now() - interval '1 second' WHERE run_id = $1`, lease.RunID)
+		f.exec(`UPDATE events SET created_at = now() - interval '1500 milliseconds' WHERE key = 'pending'`)
+
+		_, err := f.store.ExpireWaits(context.Background(), 500)
+		require.NoError(t, err)
+
+		st, ok := f.step(lease.RunID, "settled")
+		require.True(t, ok)
+		assert.Equal(t, "succeeded", st.Status)
+		assert.JSONEq(t, `"late"`, string(st.Output))
+		assert.Equal(t, "queue", f.table(lease.RunID))
+	})
+
 	t.Run("an Event with no key goes to no inbox", func(t *testing.T) {
 		before := f.count(`SELECT count(*) FROM event_inbox`)
 		f.send(f.event("order.paid", "", ""))

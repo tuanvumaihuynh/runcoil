@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 	"uuid"
 
@@ -12,6 +13,9 @@ import (
 	"github.com/runcoil/runcoil/internal/services"
 	"github.com/runcoil/runcoil/internal/store"
 )
+
+var ErrKeyHasNUL = apperr.Invalid(apperr.CodeInvalidRequest, "idempotency key must not contain a NUL byte").
+	WithDetail("field", "idempotencyKey")
 
 var ErrDataNotJSON = apperr.Invalid(apperr.CodeInvalidRequest, "data is not JSON").WithDetail("field", "data")
 
@@ -42,6 +46,10 @@ func (s *Service) SendEvent(ctx context.Context, params services.SendEventParams
 
 	if data != nil && !json.Valid(data) {
 		return uuid.Nil(), ErrDataNotJSON
+	}
+
+	if params.IdempotencyKey != nil && strings.ContainsRune(*params.IdempotencyKey, 0) {
+		return uuid.Nil(), ErrKeyHasNUL
 	}
 
 	event := domain.Event{

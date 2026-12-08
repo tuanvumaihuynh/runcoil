@@ -76,6 +76,7 @@ func TestSendEventRefused(t *testing.T) {
 			want:   apperr.CodeInputTooLarge,
 		},
 		{name: "a NUL in the name", params: services.SendEventParams{Name: "pa\x00id"}, want: apperr.CodeInvalidRequest},
+		{name: "a NUL in the idempotency key", params: services.SendEventParams{Name: "paid", IdempotencyKey: new("\x00")}, want: apperr.CodeInvalidRequest},
 	}
 
 	for _, tt := range tests {

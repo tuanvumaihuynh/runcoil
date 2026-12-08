@@ -2,6 +2,7 @@ package step
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -113,4 +114,17 @@ func TestTheNewStepsRefuse(t *testing.T) {
 			assert.Error(t, tt.call(ctx))
 		})
 	}
+}
+
+type brokenData struct{}
+
+func (brokenData) MarshalJSON() ([]byte, error) { return nil, errors.New("broken") }
+
+func TestAStoredSendIgnoresItsData(t *testing.T) {
+	_, ctx := newFakeRun(map[string]runstate.Record{"paid": {Type: runstate.TypeSend, Succeeded: true, Output: []byte(`"event-0"`)}})
+
+	id, err := SendEvent(ctx, "paid", Event{Name: "paid", Data: brokenData{}})
+
+	require.NoError(t, err)
+	assert.Equal(t, "event-0", id)
 }

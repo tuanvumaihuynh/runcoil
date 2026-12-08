@@ -60,16 +60,8 @@ func Do[T any](ctx context.Context, id string, fn func(ctx context.Context) (T, 
 	}
 
 	var zero T
-	if id == "" {
-		return zero, errors.New("step: id is required")
-	}
-
-	if strings.ContainsRune(id, 0) {
-		return zero, errors.New("step: id must not contain a NUL byte")
-	}
-
-	if !utf8.ValidString(id) {
-		return zero, errors.New("step: id must be valid UTF-8")
+	if err := checkID(id); err != nil {
+		return zero, err
 	}
 
 	var c cfg
@@ -83,22 +75,12 @@ func Do[T any](ctx context.Context, id string, fn func(ctx context.Context) (T, 
 		}
 	}
 
-	if !st.Open() {
-		runstate.Unwind()
+	stepID, err := nextStepID(ctx, st, id)
+	if err != nil {
+		return zero, err
 	}
 
-	stepID := st.StepID(id)
-	if len(stepID) > maxIDBytes {
-		return zero, fmt.Errorf("step: id must be at most %d bytes, counter included, not %d", maxIDBytes, len(stepID))
-	}
-
-	if stepID != id {
-		st.Logger.DebugContext(ctx, "step id used again in this run; stored with a counter",
-			slog.String("step_id", stepID),
-		)
-	}
-
-	if rec, ok := st.Lookup(stepID); ok {
+	if rec, ok := st.Lookup(stepID); ok && (rec.Type == runstate.TypeDo || rec.Type == "") {
 		st.Logger.DebugContext(ctx, "step replayed",
 			slog.String("step_id", stepID),
 			slog.String("status", recordStatus(rec)),
@@ -108,7 +90,7 @@ func Do[T any](ctx context.Context, id string, fn func(ctx context.Context) (T, 
 	}
 
 	startedAt := time.Now()
-	out := call(ctx, fn)
+	out := call(runstate.InStep(ctx), fn)
 	endedAt := time.Now()
 
 	if !st.Open() {
@@ -146,6 +128,42 @@ func Do[T any](ctx context.Context, id string, fn func(ctx context.Context) (T, 
 	)
 
 	return result[T](stepID, rec)
+}
+
+func checkID(id string) error {
+	if id == "" {
+		return errors.New("step: id is required")
+	}
+
+	if strings.ContainsRune(id, 0) {
+		return errors.New("step: id must not contain a NUL byte")
+	}
+
+	if !utf8.ValidString(id) {
+		return errors.New("step: id must be valid UTF-8")
+	}
+
+	return nil
+}
+
+// nextStepID unwinds when the attempt is over, and returns the ID the Step is stored under.
+func nextStepID(ctx context.Context, st *runstate.State, id string) (string, error) {
+	if !st.Open() {
+		runstate.Unwind()
+	}
+
+	stepID := st.StepID(id)
+	if len(stepID) > maxIDBytes {
+		return "", fmt.Errorf("step: id must be at most %d bytes, counter included, not %d", maxIDBytes, len(stepID))
+	}
+
+	if stepID != id {
+		st.Logger.DebugContext(ctx, "step id used again in this run; stored with a counter",
+			slog.String("step_id", stepID),
+		)
+	}
+
+	return stepID, nil
 }
 
 // recordStatus names the outcome of a stored record for the logs.

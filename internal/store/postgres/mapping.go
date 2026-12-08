@@ -102,11 +102,18 @@ type stepRecordParams struct {
 	Output       []byte
 	ErrorCode    *string
 	ErrorMessage *string
+	WakeAt       *time.Time
 }
 
 // stepRecord builds a Step record from its row.
 func stepRecord(params stepRecordParams) domain.StepRecord {
-	record := domain.StepRecord{StepID: params.StepID, Kind: domain.StepKind(params.Kind), Output: params.Output}
+	record := domain.StepRecord{
+		StepID:   params.StepID,
+		Kind:     domain.StepKind(params.Kind),
+		Output:   params.Output,
+		WakeAt:   params.WakeAt,
+		TimedOut: domain.StepStatus(params.Status) == domain.StepStatusTimedOut,
+	}
 	if domain.StepStatus(params.Status) != domain.StepStatusFailed {
 		return record
 	}
@@ -257,6 +264,12 @@ func runDetailFromRow(row gen.RunGetWithAttemptRow, steps []gen.StepListByRunRow
 			RetryCount:      int(*row.QueueRetryCount),
 			StartDeadlineAt: row.QueueStartDeadlineAt,
 		}
+	case row.DelayedReadyAt != nil && row.DelayedSleepStepID != nil:
+		run.Waiting = &domain.RunWaiting{
+			Reason:  domain.RunWaitSleep,
+			ReadyAt: *row.DelayedReadyAt,
+			StepID:  row.DelayedSleepStepID,
+		}
 	case row.DelayedReadyAt != nil:
 		run.Waiting = &domain.RunWaiting{
 			Reason:          domain.RunWaitRetry,
@@ -264,6 +277,14 @@ func runDetailFromRow(row gen.RunGetWithAttemptRow, steps []gen.StepListByRunRow
 			RetryStepID:     row.DelayedRetryStepID,
 			RetryCount:      int(*row.DelayedRetryCount),
 			StartDeadlineAt: row.DelayedStartDeadlineAt,
+		}
+	case row.WaitDeadlineAt != nil:
+		run.Waiting = &domain.RunWaiting{
+			Reason:    domain.RunWaitEvent,
+			ReadyAt:   *row.WaitDeadlineAt,
+			StepID:    row.WaitStepID,
+			EventName: row.WaitEventName,
+			EventKey:  row.WaitEventKey,
 		}
 	case row.LeaseWorkerID != nil:
 		run.Attempt = &domain.RunAttempt{WorkerID: *row.LeaseWorkerID, StartedAt: *row.LeaseStartedAt}
@@ -278,6 +299,7 @@ func runDetailFromRow(row gen.RunGetWithAttemptRow, steps []gen.StepListByRunRow
 				Output:       step.Output,
 				ErrorCode:    step.ErrorCode,
 				ErrorMessage: step.ErrorMessage,
+				WakeAt:       step.WakeAt,
 			}),
 			TryCount:   int(step.TryCount),
 			RecordedAt: step.CreatedAt,

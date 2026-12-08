@@ -228,7 +228,7 @@ func (q *Queries) LeaseListPendingCancels(ctx context.Context, db DBTX, workerID
 }
 
 const leaseLock = `-- name: LeaseLock :one
-SELECT l.retry_step_id, l.retry_count, l.cancel_reason, r.config
+SELECT l.project_id, l.retry_step_id, l.retry_count, l.cancel_reason, r.config
 FROM run_leases l
 JOIN runs r ON r.id = l.run_id
 WHERE l.run_id = $1::uuid AND l.lease_epoch = $2::bigint AND l.worker_id = $3::uuid
@@ -242,6 +242,7 @@ type LeaseLockParams struct {
 }
 
 type LeaseLockRow struct {
+	ProjectID    uuid.UUID
 	RetryStepID  *string
 	RetryCount   int16
 	CancelReason *string
@@ -255,6 +256,7 @@ func (q *Queries) LeaseLock(ctx context.Context, db DBTX, arg LeaseLockParams) (
 	row := db.QueryRow(ctx, leaseLock, arg.RunID, arg.LeaseEpoch, arg.WorkerID)
 	var i LeaseLockRow
 	err := row.Scan(
+		&i.ProjectID,
 		&i.RetryStepID,
 		&i.RetryCount,
 		&i.CancelReason,
@@ -519,6 +521,50 @@ func (q *Queries) LeaseResetStepRetry(ctx context.Context, db DBTX, arg LeaseRes
 	return err
 }
 
+const leaseResolveWait = `-- name: LeaseResolveWait :one
+WITH released AS (
+    DELETE FROM run_leases
+    WHERE run_id = $1::uuid AND lease_epoch = $2::bigint AND worker_id = $3::uuid
+    RETURNING run_id, project_id, task_id, lost_count
+), recorded AS (
+    INSERT INTO steps (run_id, step_id, kind, status, output)
+    SELECT run_id, $4::text, 'wait', 'succeeded', $5::bytea
+    FROM released
+    ON CONFLICT (run_id, step_id) DO UPDATE
+        SET kind = EXCLUDED.kind, status = EXCLUDED.status, output = EXCLUDED.output,
+            error_code = EXCLUDED.error_code, error_message = EXCLUDED.error_message,
+            wake_at = EXCLUDED.wake_at, try_count = EXCLUDED.try_count, created_at = now()
+        WHERE steps.kind <> EXCLUDED.kind
+)
+INSERT INTO run_queue (run_id, project_id, task_id, ready_at, lost_count)
+SELECT run_id, project_id, task_id, now(), lost_count
+FROM released
+RETURNING run_id
+`
+
+type LeaseResolveWaitParams struct {
+	RunID      uuid.UUID
+	LeaseEpoch int64
+	WorkerID   uuid.UUID
+	StepID     string
+	Payload    []byte
+}
+
+// Ends the attempt of a wait whose Event the lookback found: the wait Step is stored with
+// the Event's payload and the Run goes back to the queue.
+func (q *Queries) LeaseResolveWait(ctx context.Context, db DBTX, arg LeaseResolveWaitParams) (uuid.UUID, error) {
+	row := db.QueryRow(ctx, leaseResolveWait,
+		arg.RunID,
+		arg.LeaseEpoch,
+		arg.WorkerID,
+		arg.StepID,
+		arg.Payload,
+	)
+	var run_id uuid.UUID
+	err := row.Scan(&run_id)
+	return run_id, err
+}
+
 const leaseScheduleStepRetry = `-- name: LeaseScheduleStepRetry :one
 WITH released AS (
     DELETE FROM run_leases
@@ -559,4 +605,92 @@ func (q *Queries) LeaseScheduleStepRetry(ctx context.Context, db DBTX, arg Lease
 	var i LeaseScheduleStepRetryRow
 	err := row.Scan(&i.RetryCount, &i.ReadyAt)
 	return i, err
+}
+
+const leaseSuspendSleep = `-- name: LeaseSuspendSleep :one
+WITH released AS (
+    DELETE FROM run_leases
+    WHERE run_id = $3::uuid AND lease_epoch = $4::bigint AND worker_id = $5::uuid
+    RETURNING run_id, project_id, task_id, lost_count
+), slept AS (
+    INSERT INTO steps (run_id, step_id, kind, status, wake_at)
+    SELECT run_id, $2::text, 'sleep', 'succeeded', now() + $1::interval
+    FROM released
+    ON CONFLICT (run_id, step_id) DO UPDATE
+        SET kind = EXCLUDED.kind, status = EXCLUDED.status, output = EXCLUDED.output,
+            error_code = EXCLUDED.error_code, error_message = EXCLUDED.error_message,
+            wake_at = EXCLUDED.wake_at, try_count = EXCLUDED.try_count, created_at = now()
+        WHERE steps.kind <> EXCLUDED.kind
+)
+INSERT INTO run_delayed (run_id, project_id, task_id, ready_at, lost_count, sleep_step_id)
+SELECT run_id, project_id, task_id, now() + $1::interval, lost_count, $2::text
+FROM released
+RETURNING ready_at
+`
+
+type LeaseSuspendSleepParams struct {
+	Duration   pgtype.Interval
+	StepID     string
+	RunID      uuid.UUID
+	LeaseEpoch int64
+	WorkerID   uuid.UUID
+}
+
+// Ends the attempt: the Run sleeps in run_delayed until @duration has passed, and the
+// sleep Step is stored with its wake time. Same kind: the first write wins; another kind:
+// the code changed between deploys, so the new record replaces the old one.
+func (q *Queries) LeaseSuspendSleep(ctx context.Context, db DBTX, arg LeaseSuspendSleepParams) (time.Time, error) {
+	row := db.QueryRow(ctx, leaseSuspendSleep,
+		arg.Duration,
+		arg.StepID,
+		arg.RunID,
+		arg.LeaseEpoch,
+		arg.WorkerID,
+	)
+	var ready_at time.Time
+	err := row.Scan(&ready_at)
+	return ready_at, err
+}
+
+const leaseSuspendWait = `-- name: LeaseSuspendWait :one
+WITH released AS (
+    DELETE FROM run_leases
+    WHERE run_id = $6::uuid AND lease_epoch = $7::bigint AND worker_id = $8::uuid
+    RETURNING run_id, project_id, task_id, lost_count
+)
+INSERT INTO run_waits (run_id, project_id, task_id, step_id, event_name, event_key, since, deadline_at, lost_count)
+SELECT released.run_id, released.project_id, released.task_id, $1::text, $2::text, $3::text,
+       COALESCE($4::timestamptz, r.created_at), now() + $5::interval, released.lost_count
+FROM released
+JOIN runs r ON r.id = released.run_id
+RETURNING deadline_at
+`
+
+type LeaseSuspendWaitParams struct {
+	StepID     string
+	EventName  string
+	EventKey   string
+	Since      *time.Time
+	Timeout    pgtype.Interval
+	RunID      uuid.UUID
+	LeaseEpoch int64
+	WorkerID   uuid.UUID
+}
+
+// Ends the attempt: the Run waits in run_waits for an Event stored at or after @since,
+// or the Run's creation when it is NULL, until @timeout has passed.
+func (q *Queries) LeaseSuspendWait(ctx context.Context, db DBTX, arg LeaseSuspendWaitParams) (time.Time, error) {
+	row := db.QueryRow(ctx, leaseSuspendWait,
+		arg.StepID,
+		arg.EventName,
+		arg.EventKey,
+		arg.Since,
+		arg.Timeout,
+		arg.RunID,
+		arg.LeaseEpoch,
+		arg.WorkerID,
+	)
+	var deadline_at time.Time
+	err := row.Scan(&deadline_at)
+	return deadline_at, err
 }

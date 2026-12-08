@@ -19,7 +19,7 @@ VALUES ($1::uuid, $2::text, 'do', $3::text, $4::bytea,
 ON CONFLICT (run_id, step_id) DO UPDATE
     SET kind = EXCLUDED.kind, status = EXCLUDED.status, output = EXCLUDED.output,
         error_code = EXCLUDED.error_code, error_message = EXCLUDED.error_message,
-        try_count = EXCLUDED.try_count, created_at = now()
+        wake_at = EXCLUDED.wake_at, try_count = EXCLUDED.try_count, created_at = now()
     WHERE steps.kind <> EXCLUDED.kind
 RETURNING step_id
 `
@@ -51,8 +51,30 @@ func (q *Queries) StepCreate(ctx context.Context, db DBTX, arg StepCreateParams)
 	return step_id, err
 }
 
+const stepCreateSend = `-- name: StepCreateSend :exec
+INSERT INTO steps (run_id, step_id, kind, status, output)
+VALUES ($1::uuid, $2::text, 'send', 'succeeded', $3::bytea)
+ON CONFLICT (run_id, step_id) DO UPDATE
+    SET kind = EXCLUDED.kind, status = EXCLUDED.status, output = EXCLUDED.output,
+        error_code = EXCLUDED.error_code, error_message = EXCLUDED.error_message,
+        wake_at = EXCLUDED.wake_at, try_count = EXCLUDED.try_count, created_at = now()
+    WHERE steps.kind <> EXCLUDED.kind
+`
+
+type StepCreateSendParams struct {
+	RunID  uuid.UUID
+	StepID string
+	Output []byte
+}
+
+// @output is the Event's ID as a JSON string. Same kind: the first write wins.
+func (q *Queries) StepCreateSend(ctx context.Context, db DBTX, arg StepCreateSendParams) error {
+	_, err := db.Exec(ctx, stepCreateSend, arg.RunID, arg.StepID, arg.Output)
+	return err
+}
+
 const stepGet = `-- name: StepGet :one
-SELECT step_id, kind, status, output, error_code, error_message
+SELECT step_id, kind, status, output, error_code, error_message, wake_at
 FROM steps
 WHERE run_id = $1::uuid AND step_id = $2::text
 `
@@ -69,6 +91,7 @@ type StepGetRow struct {
 	Output       []byte
 	ErrorCode    *string
 	ErrorMessage *string
+	WakeAt       *time.Time
 }
 
 func (q *Queries) StepGet(ctx context.Context, db DBTX, arg StepGetParams) (StepGetRow, error) {
@@ -81,12 +104,13 @@ func (q *Queries) StepGet(ctx context.Context, db DBTX, arg StepGetParams) (Step
 		&i.Output,
 		&i.ErrorCode,
 		&i.ErrorMessage,
+		&i.WakeAt,
 	)
 	return i, err
 }
 
 const stepListByRun = `-- name: StepListByRun :many
-SELECT step_id, kind, status, output, error_code, error_message, try_count, created_at
+SELECT step_id, kind, status, output, error_code, error_message, wake_at, try_count, created_at
 FROM steps
 WHERE run_id = $1::uuid
 ORDER BY created_at, step_id
@@ -99,6 +123,7 @@ type StepListByRunRow struct {
 	Output       []byte
 	ErrorCode    *string
 	ErrorMessage *string
+	WakeAt       *time.Time
 	TryCount     int32
 	CreatedAt    time.Time
 }
@@ -119,6 +144,7 @@ func (q *Queries) StepListByRun(ctx context.Context, db DBTX, runID uuid.UUID) (
 			&i.Output,
 			&i.ErrorCode,
 			&i.ErrorMessage,
+			&i.WakeAt,
 			&i.TryCount,
 			&i.CreatedAt,
 		); err != nil {
@@ -133,7 +159,7 @@ func (q *Queries) StepListByRun(ctx context.Context, db DBTX, runID uuid.UUID) (
 }
 
 const stepListForRuns = `-- name: StepListForRuns :many
-SELECT run_id, step_id, kind, status, output, error_code, error_message
+SELECT run_id, step_id, kind, status, output, error_code, error_message, wake_at
 FROM steps
 WHERE run_id = ANY ($1::uuid[])
 ORDER BY run_id, created_at
@@ -147,6 +173,7 @@ type StepListForRunsRow struct {
 	Output       []byte
 	ErrorCode    *string
 	ErrorMessage *string
+	WakeAt       *time.Time
 }
 
 func (q *Queries) StepListForRuns(ctx context.Context, db DBTX, runIds []uuid.UUID) ([]StepListForRunsRow, error) {
@@ -166,6 +193,7 @@ func (q *Queries) StepListForRuns(ctx context.Context, db DBTX, runIds []uuid.UU
 			&i.Output,
 			&i.ErrorCode,
 			&i.ErrorMessage,
+			&i.WakeAt,
 		); err != nil {
 			return nil, err
 		}

@@ -21,10 +21,21 @@ import (
 type fakeClientService struct {
 	runcoilv1connect.UnimplementedClientServiceHandler
 
-	mu   sync.Mutex
-	reqs []*runcoilv1.InvokeRequest
-	keys []string
-	err  error
+	mu     sync.Mutex
+	reqs   []*runcoilv1.InvokeRequest
+	events []*runcoilv1.SendEventRequest
+	keys   []string
+	err    error
+}
+
+func (f *fakeClientService) SendEvent(ctx context.Context, req *runcoilv1.SendEventRequest) (*runcoilv1.SendEventResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.events = append(f.events, req)
+	f.keys = append(f.keys, bearer(ctx))
+
+	return &runcoilv1.SendEventResponse{EventId: "event-1"}, nil
 }
 
 func (f *fakeClientService) Invoke(ctx context.Context, req *runcoilv1.InvokeRequest) (*runcoilv1.InvokeResponse, error) {
@@ -124,4 +135,35 @@ func TestInvokeRefused(t *testing.T) {
 
 		assert.Equal(t, connect.CodeNotFound, connect.CodeOf(err))
 	})
+}
+
+func TestSendEvent(t *testing.T) {
+	f := &fakeClientService{}
+	client := newInvokeClient(t, f)
+
+	id, err := client.SendEvent(context.Background(), SendEventRequest{
+		Name:           "payment.settled",
+		Key:            "42",
+		Data:           map[string]string{"bankRef": "BR-7"},
+		IdempotencyKey: "bank/BR-7",
+	})
+	require.NoError(t, err)
+
+	assert.Equal(t, "event-1", id)
+	require.Len(t, f.events, 1)
+	assert.Equal(t, "payment.settled", f.events[0].GetName())
+	assert.Equal(t, "42", f.events[0].GetKey())
+	assert.JSONEq(t, `{"bankRef":"BR-7"}`, f.events[0].GetData())
+	assert.Equal(t, "bank/BR-7", f.events[0].GetIdempotencyKey())
+	assert.Equal(t, testAPIKey, f.keys[0])
+}
+
+func TestSendEventWithNoData(t *testing.T) {
+	f := &fakeClientService{}
+	client := newInvokeClient(t, f)
+
+	_, err := client.SendEvent(context.Background(), SendEventRequest{Name: "ping"})
+	require.NoError(t, err)
+
+	assert.Empty(t, f.events[0].GetData())
 }

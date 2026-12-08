@@ -137,6 +137,36 @@ worker.NewTask("sync-inventory", runcoil.HandlerFunc(syncInventory),
 )
 ```
 
+## Sleep and events
+
+`step.Sleep` pauses a Run, and `step.WaitForEvent` pauses it until an Event with that name
+and key is sent, or the timeout passes. Neither holds a worker slot meanwhile. An Event sent
+before the Run reaches the wait still counts:
+
+```go
+settled, err := step.WaitForEvent[payment](ctx, "settled",
+	step.Match{Event: "payment.settled", Key: order.ID}, 24*time.Hour)
+if errors.Is(err, step.ErrWaitTimeout) {
+	// No payment within a day.
+}
+
+if err := step.Sleep(ctx, "cool-off", 10*time.Minute); err != nil {
+	return err
+}
+```
+
+Send the Event from a Run with `step.SendEvent`, or from anywhere else, such as a webhook,
+with the client:
+
+```go
+_, err := client.SendEvent(ctx, runcoil.SendEventRequest{
+	Name:           "payment.settled",
+	Key:            orderID,
+	Data:           payment{BankRef: ref},
+	IdempotencyKey: "bank/" + ref,
+})
+```
+
 ## Learn more
 
 - [Steps](https://docs.runcoil.dev/concepts/steps/): replay, Step IDs, and the rules a

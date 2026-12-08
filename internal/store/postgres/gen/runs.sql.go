@@ -176,11 +176,15 @@ SELECT r.id, r.status, r.task_id, t.app AS task_app, t.name AS task_name, r.inpu
        q.retry_count AS queue_retry_count, q.start_deadline_at AS queue_start_deadline_at,
        d.ready_at AS delayed_ready_at, d.retry_step_id AS delayed_retry_step_id,
        d.retry_count AS delayed_retry_count, d.start_deadline_at AS delayed_start_deadline_at,
+       d.sleep_step_id AS delayed_sleep_step_id,
+       w.step_id AS wait_step_id, w.event_name AS wait_event_name, w.event_key AS wait_event_key,
+       w.deadline_at AS wait_deadline_at,
        l.worker_id AS lease_worker_id, l.started_at AS lease_started_at
 FROM runs r
 JOIN tasks t ON t.id = r.task_id
 LEFT JOIN run_queue q ON q.run_id = r.id
 LEFT JOIN run_delayed d ON d.run_id = r.id
+LEFT JOIN run_waits w ON w.run_id = r.id
 LEFT JOIN run_leases l ON l.run_id = r.id
 WHERE r.project_id = $1::uuid
   AND r.id = $2::uuid
@@ -213,12 +217,17 @@ type RunGetWithAttemptRow struct {
 	DelayedRetryStepID     *string
 	DelayedRetryCount      *int16
 	DelayedStartDeadlineAt *time.Time
+	DelayedSleepStepID     *string
+	WaitStepID             *string
+	WaitEventName          *string
+	WaitEventKey           *string
+	WaitDeadlineAt         *time.Time
 	LeaseWorkerID          *uuid.UUID
 	LeaseStartedAt         *time.Time
 }
 
-// One statement, so the Run is seen in at most one of run_queue, run_delayed and
-// run_leases.
+// One statement, so the Run is seen in at most one of run_queue, run_delayed, run_waits
+// and run_leases.
 func (q *Queries) RunGetWithAttempt(ctx context.Context, db DBTX, arg RunGetWithAttemptParams) (RunGetWithAttemptRow, error) {
 	row := db.QueryRow(ctx, runGetWithAttempt, arg.ProjectID, arg.ID)
 	var i RunGetWithAttemptRow
@@ -244,6 +253,11 @@ func (q *Queries) RunGetWithAttempt(ctx context.Context, db DBTX, arg RunGetWith
 		&i.DelayedRetryStepID,
 		&i.DelayedRetryCount,
 		&i.DelayedStartDeadlineAt,
+		&i.DelayedSleepStepID,
+		&i.WaitStepID,
+		&i.WaitEventName,
+		&i.WaitEventKey,
+		&i.WaitDeadlineAt,
 		&i.LeaseWorkerID,
 		&i.LeaseStartedAt,
 	)

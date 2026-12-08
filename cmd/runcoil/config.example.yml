@@ -35,6 +35,7 @@ scheduler:
   dead_worker_check_interval: 5s
   schedule_check_interval: 1s
   timeout_check_interval: 1s
+  event_process_interval: 1s
 
 run:
   cancel_grace: 30s

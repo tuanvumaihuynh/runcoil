@@ -26,7 +26,7 @@ type Config struct {
 
 // RegisterFlags declares every key with its default and help text.
 func (c *Config) RegisterFlags(fs *pflag.FlagSet) {
-	fs.DurationVar(&c.IdempotencyWindow, "idempotency.window", 24*time.Hour, "How long an idempotency key of Invoke returns the Run it made.")
+	fs.DurationVar(&c.IdempotencyWindow, "idempotency.window", 24*time.Hour, "How long an idempotency key of Invoke or SendEvent returns the Run or Event it made.")
 }
 
 // Validate checks the configuration.

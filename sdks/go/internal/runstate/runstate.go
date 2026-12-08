@@ -35,6 +35,13 @@ type State struct {
 	// the attempt, and the caller must Unwind.
 	Report func(ctx context.Context, r StepReport) (Record, bool)
 
+	// Suspend sends a sleep or a wait, which ends the attempt either way: the caller must
+	// Unwind.
+	Suspend func(ctx context.Context, s Suspension)
+
+	// Send stores an Event as a Step, like Report.
+	Send func(ctx context.Context, e SendRequest) (Record, bool)
+
 	mu       sync.Mutex
 	recorded map[string]Record
 	used     map[string]struct{}
@@ -51,11 +58,42 @@ func NewState(recorded map[string]Record) *State {
 
 // Record is the stored outcome of one Step: an output, or a failure.
 type Record struct {
+	// Type is the Step's kind: TypeDo, TypeSleep, TypeWait or TypeSend.
+	Type      string
 	Succeeded bool
 	// Output is JSON, when Succeeded.
-	Output  []byte
-	Kind    string
-	Message string
+	Output   []byte
+	TimedOut bool
+	Kind     string
+	Message  string
+}
+
+const (
+	TypeDo    = "do"
+	TypeSleep = "sleep"
+	TypeWait  = "wait"
+	TypeSend  = "send"
+)
+
+// Suspension is a sleep when Sleep is set, otherwise a wait.
+type Suspension struct {
+	StepID string
+	Sleep  *time.Duration
+	Wait   *WaitRequest
+}
+
+type WaitRequest struct {
+	EventName string
+	EventKey  string
+	Timeout   time.Duration
+	Since     *time.Time
+}
+
+type SendRequest struct {
+	StepID    string
+	EventName string
+	EventKey  string
+	Payload   []byte
 }
 
 // StepReport is the outcome of one Step, as the SDK sends it.
@@ -195,4 +233,17 @@ func From(ctx context.Context) (*State, bool) {
 	s, ok := ctx.Value(key{}).(*State)
 
 	return s, ok && s != nil
+}
+
+type inStepKey struct{}
+
+// InStep marks the context a Do function runs with.
+func InStep(ctx context.Context) context.Context {
+	return context.WithValue(ctx, inStepKey{}, true)
+}
+
+func IsInStep(ctx context.Context) bool {
+	in, _ := ctx.Value(inStepKey{}).(bool)
+
+	return in
 }

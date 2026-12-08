@@ -7,6 +7,9 @@ import {
   pendingRow,
   queueWait,
   runStateText,
+  sleepingStepId,
+  stepKindLabels,
+  stepState,
   stepsSummary,
 } from "@/features/runs/run-view";
 
@@ -39,6 +42,60 @@ function step(id: string, overrides: Partial<Step> = {}): Step {
     ...overrides,
   };
 }
+
+const sleeping = {
+  reason: "sleep",
+  readyAt: "2026-11-16T08:09:20Z",
+  stepId: "cool-off",
+  retryCount: 0,
+} as const;
+
+const waitingForEvent = {
+  reason: "event",
+  readyAt: "2026-11-16T08:09:20Z",
+  stepId: "settled",
+  eventName: "payment.settled",
+  eventKey: "order. 42",
+  retryCount: 0,
+} as const;
+
+describe("stepKindLabels", () => {
+  it("names the SDK call of each kind", () => {
+    expect(stepKindLabels).toEqual({
+      do: "step.Do",
+      sleep: "step.Sleep",
+      wait: "step.WaitForEvent",
+      send: "step.SendEvent",
+    });
+  });
+});
+
+describe("stepState", () => {
+  it("reads a recorded sleep Step as sleeping until the Run wakes", () => {
+    const slept = step("cool-off", { kind: "sleep", wakeAt: sleeping.readyAt });
+    const asleep = run({ waiting: sleeping, steps: [slept] });
+
+    expect(sleepingStepId(asleep)).toBe("cool-off");
+    expect(stepState(asleep, slept)).toEqual({ label: "Sleeping", tone: "warning" });
+    expect(stepState(run({ steps: [slept] }), slept)).toEqual({
+      label: "Succeeded",
+      tone: "success",
+    });
+    expect(
+      sleepingStepId(run({ status: "failed", waiting: sleeping, steps: [slept] })),
+    ).toBeUndefined();
+  });
+
+  it("does not read a timed-out wait as failed", () => {
+    const wait = step("settled", { kind: "wait", status: "timed_out" });
+
+    expect(stepState(run({ steps: [wait] }), wait)).toEqual({
+      label: "Timed out",
+      tone: "warning",
+    });
+    expect(defaultStepId([wait, step("b")])).toBe("b");
+  });
+});
 
 describe("defaultStepId", () => {
   it("picks the failed Step", () => {
@@ -108,6 +165,24 @@ describe("pendingRow", () => {
     });
   });
 
+  it("marks the Step a Run sleeps on at its wake time", () => {
+    expect(pendingRow(run({ waiting: sleeping }), now)).toEqual({
+      stepId: "cool-off",
+      title: "Sleeping",
+      detail: "Wakes in 9m",
+      at: sleeping.readyAt,
+    });
+  });
+
+  it("marks the Step that waits for an Event at now", () => {
+    expect(pendingRow(run({ waiting: waitingForEvent }), now)).toEqual({
+      stepId: "settled",
+      title: "Waiting for event",
+      detail: "Key order. 42 · times out in 9m",
+      at: now.toISOString(),
+    });
+  });
+
   it("has no row without a wait, or once the Run ended", () => {
     expect(pendingRow(run({}), now)).toBeUndefined();
     expect(
@@ -133,6 +208,18 @@ describe("runStateText", () => {
       },
     });
     expect(runStateText(value, now)).toBe("Retrying sum-totals · Try 3 in 5s");
+  });
+
+  it("says a sleep and when it wakes", () => {
+    expect(runStateText(run({ waiting: sleeping }), now)).toBe(
+      "Sleeping on cool-off · wakes in 9m",
+    );
+  });
+
+  it("says the awaited Event and its whole key", () => {
+    expect(runStateText(run({ waiting: waitingForEvent }), now)).toBe(
+      "Waiting for payment.settled · Key order. 42 · times out in 9m",
+    );
   });
 
   it("keeps only the first sentence of a wait for a Worker", () => {

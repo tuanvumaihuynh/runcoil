@@ -108,6 +108,101 @@ func (h workerHandler) CompleteStep(
 	return stepResultToProto(result), nil
 }
 
+func (h workerHandler) Sleep(ctx context.Context, req *runcoilv1.SleepRequest) (*runcoilv1.SleepResponse, error) {
+	worker, err := h.authenticate(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("authenticate: %w", err)
+	}
+
+	lease, err := leaseFromProto(req.GetLease())
+	if err != nil {
+		return nil, fmt.Errorf("read lease: %w", err)
+	}
+
+	err = h.s.Sleep(ctx, domain.SleepParams{
+		WorkerID: worker.ID,
+		Lease:    lease,
+		StepID:   req.GetStepId(),
+		Duration: req.GetDuration().AsDuration(),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("sleep: %w", err)
+	}
+
+	return &runcoilv1.SleepResponse{}, nil
+}
+
+func (h workerHandler) WaitForEvent(
+	ctx context.Context,
+	req *runcoilv1.WaitForEventRequest,
+) (*runcoilv1.WaitForEventResponse, error) {
+	worker, err := h.authenticate(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("authenticate: %w", err)
+	}
+
+	lease, err := leaseFromProto(req.GetLease())
+	if err != nil {
+		return nil, fmt.Errorf("read lease: %w", err)
+	}
+
+	params := domain.WaitParams{
+		WorkerID:  worker.ID,
+		Lease:     lease,
+		StepID:    req.GetStepId(),
+		EventName: req.GetEventName(),
+		EventKey:  req.GetEventKey(),
+		Timeout:   req.GetTimeout().AsDuration(),
+	}
+	if req.GetSince() != nil {
+		since := req.GetSince().AsTime()
+		params.Since = &since
+	}
+
+	if err := h.s.WaitForEvent(ctx, params); err != nil {
+		return nil, fmt.Errorf("wait for event: %w", err)
+	}
+
+	return &runcoilv1.WaitForEventResponse{}, nil
+}
+
+func (h workerHandler) SendEvent(
+	ctx context.Context,
+	req *runcoilv1.WorkerServiceSendEventRequest,
+) (*runcoilv1.WorkerServiceSendEventResponse, error) {
+	worker, err := h.authenticate(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("authenticate: %w", err)
+	}
+
+	lease, err := leaseFromProto(req.GetLease())
+	if err != nil {
+		return nil, fmt.Errorf("read lease: %w", err)
+	}
+
+	payload := req.GetPayload()
+	if len(payload) == 0 {
+		payload = nil
+	}
+
+	record, err := h.s.SendEventStep(ctx, domain.SendEventStepParams{
+		WorkerID: worker.ID,
+		Lease:    lease,
+		StepID:   req.GetStepId(),
+		Event: domain.Event{
+			ID:      uuid.NewV7(),
+			Name:    req.GetEventName(),
+			Key:     req.GetEventKey(),
+			Payload: payload,
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("send event: %w", err)
+	}
+
+	return &runcoilv1.WorkerServiceSendEventResponse{Record: stepRecordToProto(record)}, nil
+}
+
 func (h workerHandler) CompleteRun(
 	ctx context.Context,
 	req *runcoilv1.CompleteRunRequest,
@@ -345,19 +440,29 @@ func failureCodeFromProto(kind runcoilv1.ErrorKind) domain.FailureCode {
 	}
 }
 
+var stepKinds = map[domain.StepKind]runcoilv1.StepRecord_Kind{
+	domain.StepKindDo:    runcoilv1.StepRecord_KIND_DO,
+	domain.StepKindSleep: runcoilv1.StepRecord_KIND_SLEEP,
+	domain.StepKindWait:  runcoilv1.StepRecord_KIND_WAIT,
+	domain.StepKindSend:  runcoilv1.StepRecord_KIND_SEND,
+}
+
 func stepRecordToProto(r domain.StepRecord) *runcoilv1.StepRecord {
-	record := &runcoilv1.StepRecord{StepId: r.StepID, Kind: runcoilv1.StepRecord_KIND_DO}
-	if r.Failure != nil {
+	record := &runcoilv1.StepRecord{StepId: r.StepID, Kind: stepKinds[r.Kind], TimedOut: r.TimedOut}
+	if r.WakeAt != nil {
+		record.WakeAt = timestamppb.New(*r.WakeAt)
+	}
+
+	switch {
+	case r.Failure != nil:
 		record.Result = &runcoilv1.StepRecord_Failure{Failure: &runcoilv1.Failure{
 			Code:    failureCodes[r.Failure.Code],
 			Message: r.Failure.Message,
 			StepId:  r.StepID,
 		}}
-
-		return record
+	case r.Kind != domain.StepKindSleep && !r.TimedOut:
+		record.Result = &runcoilv1.StepRecord_Output{Output: r.Output}
 	}
-
-	record.Result = &runcoilv1.StepRecord_Output{Output: r.Output}
 
 	return record
 }

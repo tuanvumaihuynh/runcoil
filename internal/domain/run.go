@@ -167,17 +167,23 @@ const (
 	RunWaitWorker RunWaitReason = "worker"
 	// RunWaitRetry: the Run waits until it may try a failed Step again.
 	RunWaitRetry RunWaitReason = "retry"
+	RunWaitSleep RunWaitReason = "sleep"
+	RunWaitEvent RunWaitReason = "event"
 )
 
-// RunWaiting is what a Run waits for. ReadyAt is when it became ready, or for
-// RunWaitRetry, when it becomes ready. RetryStepID is the Step it tries again, and
-// RetryCount the failed tries of that Step so far.
+// RunWaiting is what a Run waits for. ReadyAt is when it became ready; for RunWaitRetry
+// and RunWaitSleep, when it becomes ready; for RunWaitEvent, when its wait times out.
+// RetryStepID is the Step it tries again, and RetryCount the failed tries of that Step so
+// far. StepID is the Step it sleeps or waits on.
 type RunWaiting struct {
 	Reason          RunWaitReason
 	ReadyAt         time.Time
 	RetryStepID     *string
 	RetryCount      int
 	StartDeadlineAt *time.Time
+	StepID          *string
+	EventName       *string
+	EventKey        *string
 }
 
 // RunAttempt is the attempt a worker runs now, since StartedAt.

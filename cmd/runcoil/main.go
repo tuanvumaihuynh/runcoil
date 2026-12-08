@@ -16,6 +16,7 @@ import (
 	"github.com/runcoil/runcoil/internal/scheduler"
 	"github.com/runcoil/runcoil/internal/services/account"
 	"github.com/runcoil/runcoil/internal/services/apikey"
+	"github.com/runcoil/runcoil/internal/services/event"
 	"github.com/runcoil/runcoil/internal/services/project"
 	runservice "github.com/runcoil/runcoil/internal/services/run"
 	"github.com/runcoil/runcoil/internal/services/seed"
@@ -84,6 +85,7 @@ func run() error {
 	workerService := worker.New(store)
 	runService := runservice.New(cfg.Run, store)
 	taskService := task.New(store)
+	eventService := event.New(cfg.Run.IdempotencyWindow, store)
 
 	cfg.Dispatcher.MaxLostAttempts = cfg.Scheduler.MaxLostAttempts
 	dispatcherService := dispatcher.New(
@@ -94,6 +96,7 @@ func run() error {
 		store,
 		apiKeyService,
 		runService,
+		eventService,
 	)
 
 	cfg.Scheduler.WorkerTTL = cfg.Dispatcher.WorkerTTL

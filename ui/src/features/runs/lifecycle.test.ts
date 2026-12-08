@@ -162,4 +162,57 @@ describe("runLifecycle", () => {
       },
     ]);
   });
+
+  it("says which Step a Run sleeps on and when it wakes", () => {
+    const value = run({
+      status: "running",
+      startedAt: createdAt,
+      waiting: {
+        reason: "sleep",
+        readyAt: "2026-11-16T08:09:20Z",
+        stepId: "cool-off",
+        retryCount: 0,
+      },
+    });
+
+    expect(runLifecycle(value, now).at(-1)).toEqual({
+      state: "current",
+      title: "Sleeping on cool-off",
+      detail: "Wakes in 9m",
+    });
+  });
+
+  it("names the Event a Run waits for", () => {
+    const value = run({
+      status: "running",
+      startedAt: createdAt,
+      waiting: {
+        reason: "event",
+        readyAt: "2026-11-16T08:09:20Z",
+        stepId: "settled",
+        eventName: "payment.settled",
+        eventKey: "42",
+        retryCount: 0,
+      },
+    });
+
+    expect(runLifecycle(value, now).at(-1)).toEqual({
+      state: "current",
+      title: "Waiting for payment.settled",
+      detail: "Key 42 · times out in 9m",
+    });
+  });
+
+  it.each([
+    ["sleep", "Wakes now"],
+    ["event", "Key 42 · times out now"],
+  ] as const)("says a %s is due once its time has passed", (reason, detail) => {
+    const value = run({
+      status: "running",
+      startedAt: createdAt,
+      waiting: { reason, readyAt: createdAt, stepId: "s", eventKey: "42", retryCount: 0 },
+    });
+
+    expect(runLifecycle(value, now).at(-1)?.detail).toBe(detail);
+  });
 });

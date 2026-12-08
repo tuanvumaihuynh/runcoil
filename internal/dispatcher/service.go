@@ -126,6 +126,7 @@ type Service struct {
 
 	apiKeyService services.APIKeyService
 	runService    services.RunService
+	eventService  services.EventService
 
 	// id is this dispatcher's. Each stream it holds carries it, and a claim checks it,
 	// so only the dispatcher holding a worker's stream claims Runs for that worker.
@@ -154,6 +155,7 @@ func New(
 	apiKeyStore store.APIKeyStore,
 	apiKeyService services.APIKeyService,
 	runService services.RunService,
+	eventService services.EventService,
 ) *Service {
 	return &Service{
 		cfg:           cfg,
@@ -163,6 +165,7 @@ func New(
 		apiKeyStore:   apiKeyStore,
 		apiKeyService: apiKeyService,
 		runService:    runService,
+		eventService:  eventService,
 		id:            uuid.NewV7(),
 		streams:       make(map[uuid.UUID]*stream),
 		beats:         make(map[uuid.UUID]time.Time),

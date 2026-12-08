@@ -33,6 +33,7 @@ type Config struct {
 	DeadWorkerCheckInterval    time.Duration
 	ScheduleCheckInterval      time.Duration
 	TimeoutCheckInterval       time.Duration
+	EventProcessInterval       time.Duration
 	// CancelGrace is how long a worker has to answer a cancel before the Run ends without
 	// its answer.
 	CancelGrace time.Duration
@@ -54,6 +55,8 @@ func (c *Config) RegisterFlags(fs *pflag.FlagSet) {
 		"How often schedules whose tick has come make their Runs. A cron with seconds fires no more often than this.")
 	fs.DurationVar(&c.TimeoutCheckInterval, "scheduler.timeout-check-interval", time.Second,
 		"How often attempts past their Task's timeout are cancelled, and cancels with no answer within run.cancel-grace end their Runs.")
+	fs.DurationVar(&c.EventProcessInterval, "scheduler.event-process-interval", time.Second,
+		"How often sent Events resume the Runs waiting for them, and waits past their timeout resume.")
 	fs.DurationVar(&c.CancelGrace, "run.cancel-grace", 30*time.Second,
 		"How long a worker has to stop a cancelled handler before the server ends the Run itself.")
 	fs.IntVar(&c.MaxLostAttempts, "run.max-lost-attempts", 5,
@@ -82,6 +85,10 @@ func (c *Config) Validate() error {
 		return errors.New("timeout check interval must be greater than 0")
 	}
 
+	if c.EventProcessInterval <= 0 {
+		return errors.New("event process interval must be greater than 0")
+	}
+
 	if c.CancelGrace <= 0 {
 		return errors.New("cancel grace must be greater than 0")
 	}
@@ -100,8 +107,8 @@ type Canceller interface {
 
 // Service does what is due at a time: it moves Runs whose wait in run_delayed is over to
 // the queue, fails queued Runs past their start deadline, ends the sessions of dead
-// workers, makes the Runs of schedules whose tick has come, and cancels attempts past
-// their timeout. Each batch locks its rows with SKIP LOCKED, so several servers can run
+// workers, makes the Runs of schedules whose tick has come, cancels attempts past their
+// timeout, and resumes the Runs whose Event came or whose wait timed out. Each batch locks its rows with SKIP LOCKED, so several servers can run
 // one each.
 type Service struct {
 	cfg         Config
@@ -159,6 +166,9 @@ func (s *Service) Run(ctx context.Context) error {
 	timeouts := time.NewTicker(s.cfg.TimeoutCheckInterval)
 	defer timeouts.Stop()
 
+	events := time.NewTicker(s.cfg.EventProcessInterval)
+	defer events.Stop()
+
 	for {
 		select {
 		case <-s.stopped:
@@ -176,6 +186,9 @@ func (s *Service) Run(ctx context.Context) error {
 		case <-timeouts.C:
 			s.cancelTimedOutAttempts(ctx)
 			s.finalizeUnackedCancels(ctx)
+		case <-events.C:
+			s.processEvents(ctx)
+			s.expireWaits(ctx)
 		}
 	}
 }
@@ -318,5 +331,42 @@ func (s *Service) finalizeUnackedCancels(ctx context.Context) {
 
 	if n > 0 {
 		s.logger.InfoContext(ctx, "runs ended after an unanswered cancel", slog.Int("runs", n))
+	}
+}
+
+// processEvents resumes the Runs waiting for one batch of sent Events. A failed batch is
+// tried again at the next tick.
+func (s *Service) processEvents(ctx context.Context) {
+	processed, err := s.runStore.ProcessEvents(ctx, batchSize)
+	if err != nil {
+		if ctx.Err() == nil {
+			s.logger.ErrorContext(ctx, "process events failed", slog.Any("error", err))
+		}
+
+		return
+	}
+
+	if processed.Events > 0 {
+		s.logger.DebugContext(ctx, "events processed",
+			slog.Int("events", processed.Events),
+			slog.Int("runs_resumed", processed.Resumed),
+		)
+	}
+}
+
+// expireWaits resumes one batch of Runs whose wait timed out. A failed batch is tried again
+// at the next tick.
+func (s *Service) expireWaits(ctx context.Context) {
+	n, err := s.runStore.ExpireWaits(ctx, batchSize)
+	if err != nil {
+		if ctx.Err() == nil {
+			s.logger.ErrorContext(ctx, "expire waits failed", slog.Any("error", err))
+		}
+
+		return
+	}
+
+	if n > 0 {
+		s.logger.DebugContext(ctx, "waits timed out", slog.Int("runs", n))
 	}
 }

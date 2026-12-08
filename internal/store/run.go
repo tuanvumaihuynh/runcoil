@@ -12,6 +12,11 @@ import (
 type RunStore interface {
 	CompleteStep(ctx context.Context, params domain.CompleteStepParams, decide domain.RetryDecider) (domain.StepResult, error)
 	FinishRun(ctx context.Context, workerID uuid.UUID, lease domain.Lease, end domain.RunEnd) (domain.FinishedRun, error)
+	Sleep(ctx context.Context, params domain.SleepParams) (time.Time, error)
+	WaitForEvent(ctx context.Context, params domain.WaitParams) (domain.WaitOutcome, error)
+	SendEventStep(ctx context.Context, params domain.SendEventStepParams) (domain.StepRecord, error)
+	ProcessEvents(ctx context.Context, batchSize int) (domain.ProcessedEvents, error)
+	ExpireWaits(ctx context.Context, batchSize int) (int, error)
 	PromoteDueDelayed(ctx context.Context, batchSize int) (int, error)
 	ExpireStartDeadlines(ctx context.Context, batchSize int) (int, error)
 	RequestTimeoutCancels(ctx context.Context, batchSize int) ([]domain.LeaseCancel, error)

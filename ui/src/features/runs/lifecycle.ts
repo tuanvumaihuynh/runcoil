@@ -48,6 +48,22 @@ function stepsEntry(steps: Run["steps"]): LifecycleEntry {
 function currentEntry(run: Run, now: Date): LifecycleEntry {
   const { waiting, attempt } = run;
 
+  if (waiting?.reason === "sleep") {
+    return {
+      state: "current",
+      title: `Sleeping on ${waiting.stepId}`,
+      detail: sleepDetail(waiting, now),
+    };
+  }
+
+  if (waiting?.reason === "event") {
+    return {
+      state: "current",
+      title: `Waiting for ${waiting.eventName}`,
+      detail: eventDetail(waiting, now),
+    };
+  }
+
   if (waiting?.reason === "retry") {
     return {
       state: "current",
@@ -117,6 +133,18 @@ function endEntry(run: Run): LifecycleEntry {
 // No total: a Step can set its own retry limit, and the API returns only the Task's default.
 export function tryOf(waiting: RunWaiting): string {
   return `Try ${waiting.retryCount + 1}`;
+}
+
+export function sleepDetail(waiting: RunWaiting, now: Date): string {
+  return `Wakes ${until(waiting.readyAt, now)}`;
+}
+
+export function eventDetail(waiting: RunWaiting, now: Date): string {
+  return `Key ${waiting.eventKey} · times out ${until(waiting.readyAt, now)}`;
+}
+
+function until(at: string, now: Date): string {
+  return new Date(at) <= now ? "now" : countdown(at, now);
 }
 
 // Rounded up to what formatDuration shows, whole seconds or whole minutes past an hour, so a

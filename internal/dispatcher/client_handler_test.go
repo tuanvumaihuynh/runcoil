@@ -26,6 +26,7 @@ const testLiveKey = "rc_api_live" //nolint:gosec // A test value, not a credenti
 var (
 	testProjectID = uuid.MustParse("019a5b1e-7c2d-7000-8000-4b1d2c3e4f51")
 	testRunID     = uuid.MustParse("019a5b1e-7c2d-7000-8000-4b1d2c3e4f52")
+	testEventID   = uuid.MustParse("019a5b1e-7c2d-7000-8000-4b1d2c3e4f53")
 )
 
 // fakeAPIKeyService accepts testLiveKey alone, for testProjectID.
@@ -44,11 +45,22 @@ func (f *fakeAPIKeyService) AuthenticateAPIKey(_ context.Context, key string) (u
 	return testProjectID, nil
 }
 
+// fakeRunService serves Invoke and SendEvent.
 type fakeRunService struct {
 	services.RunService
 
 	err     error
 	invoked services.InvokeTaskParams
+	sent    services.SendEventParams
+}
+
+func (f *fakeRunService) SendEvent(_ context.Context, params services.SendEventParams) (uuid.UUID, error) {
+	f.sent = params
+	if f.err != nil {
+		return uuid.Nil(), f.err
+	}
+
+	return testEventID, nil
 }
 
 func (f *fakeRunService) InvokeTask(_ context.Context, params services.InvokeTaskParams) (uuid.UUID, error) {
@@ -66,7 +78,7 @@ func newClient(t *testing.T, apiKeyService *fakeAPIKeyService, runService *fakeR
 	t.Helper()
 
 	cfg := Config{Port: 7070, ClaimInterval: time.Hour, HeartbeatInterval: time.Hour, WorkerTTL: 2 * time.Hour}
-	s := New(cfg, slog.New(slog.DiscardHandler), fakeWorkerStore{}, nil, nil, apiKeyService, runService)
+	s := New(cfg, slog.New(slog.DiscardHandler), fakeWorkerStore{}, nil, nil, apiKeyService, runService, runService)
 	base, done := start(t, s)
 	t.Cleanup(func() {
 		s.Stop()
@@ -202,6 +214,57 @@ func TestInvokeRefusesAMessageOverTheReadLimit(t *testing.T) {
 	})
 
 	assert.Equal(t, connect.CodeResourceExhausted, connect.CodeOf(err))
+}
+
+func TestSendEvent(t *testing.T) {
+	runService := &fakeRunService{}
+	client := newClient(t, &fakeAPIKeyService{}, runService, testLiveKey)
+
+	res, err := client.SendEvent(context.Background(), &runcoilv1.SendEventRequest{
+		Name:           "payment.settled",
+		Key:            "42",
+		Data:           `{"bankRef": 12345678901234567890}`,
+		IdempotencyKey: "bank/BR-7",
+	})
+	require.NoError(t, err)
+
+	assert.Equal(t, testEventID.String(), res.GetEventId())
+	key := "bank/BR-7"
+	assert.Equal(t, services.SendEventParams{
+		ProjectID:      testProjectID,
+		Name:           "payment.settled",
+		Key:            "42",
+		Data:           []byte(`{"bankRef": 12345678901234567890}`),
+		IdempotencyKey: &key,
+	}, runService.sent)
+}
+
+func TestSendEventRefused(t *testing.T) {
+	tests := []struct {
+		name     string
+		key      string
+		req      *runcoilv1.SendEventRequest
+		wantCode connect.Code
+	}{
+		{name: "no api key", req: &runcoilv1.SendEventRequest{Name: "paid"}, wantCode: connect.CodeUnauthenticated},
+		{name: "no name", key: testLiveKey, req: &runcoilv1.SendEventRequest{}, wantCode: connect.CodeInvalidArgument},
+		{
+			name:     "a key over its limit",
+			key:      testLiveKey,
+			req:      &runcoilv1.SendEventRequest{Name: "paid", Key: string(make([]byte, 1025))},
+			wantCode: connect.CodeInvalidArgument,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := newClient(t, &fakeAPIKeyService{}, &fakeRunService{}, tt.key)
+
+			_, err := client.SendEvent(context.Background(), tt.req)
+
+			assert.Equal(t, tt.wantCode, connect.CodeOf(err))
+		})
+	}
 }
 
 func errorDetail(t *testing.T, err *connect.Error) *runcoilv1.ErrorDetail {

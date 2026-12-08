@@ -117,7 +117,7 @@ export function RunPage({ projectId, runId }: RunPageProps) {
                 state !== undefined && (
                   <span
                     className={cn(
-                      "font-medium",
+                      "min-w-0 font-medium wrap-anywhere",
                       run.waiting !== undefined && "text-status-warning",
                     )}
                   >

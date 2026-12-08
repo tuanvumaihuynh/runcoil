@@ -221,6 +221,12 @@ func (w *Worker) accept(ctx context.Context, assign *runcoilv1.Assign) {
 	st.Report = func(_ context.Context, r runstate.StepReport) (runstate.Record, bool) {
 		return w.recordStep(a, r)
 	}
+	st.Suspend = func(_ context.Context, s runstate.Suspension) {
+		w.suspend(a, s)
+	}
+	st.Send = func(_ context.Context, e runstate.SendRequest) (runstate.Record, bool) {
+		return w.sendEvent(a, e)
+	}
 
 	a.ctx = runstate.With(attemptCtx, st)
 	w.attempts[a.runID] = a

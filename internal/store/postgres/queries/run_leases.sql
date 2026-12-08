@@ -78,7 +78,7 @@ WHERE NOT EXISTS (
 -- First statement of every worker call on a Run. config is the Task's settings when the
 -- Run was created. The row lock makes LeaseRequestTimeoutCancels skip the lease, so
 -- cancel_reason cannot change before the call commits.
-SELECT l.retry_step_id, l.retry_count, l.cancel_reason, r.config
+SELECT l.project_id, l.retry_step_id, l.retry_count, l.cancel_reason, r.config
 FROM run_leases l
 JOIN runs r ON r.id = l.run_id
 WHERE l.run_id = @run_id::uuid AND l.lease_epoch = @lease_epoch::bigint AND l.worker_id = @worker_id::uuid
@@ -234,3 +234,63 @@ RETURNING r.id;
 SELECT run_id, lease_epoch
 FROM run_leases
 WHERE worker_id = @worker_id::uuid AND cancel_reason IS NOT NULL;
+
+-- name: LeaseSuspendSleep :one
+-- Ends the attempt: the Run sleeps in run_delayed until @duration has passed, and the
+-- sleep Step is stored with its wake time. Same kind: the first write wins; another kind:
+-- the code changed between deploys, so the new record replaces the old one.
+WITH released AS (
+    DELETE FROM run_leases
+    WHERE run_id = @run_id::uuid AND lease_epoch = @lease_epoch::bigint AND worker_id = @worker_id::uuid
+    RETURNING run_id, project_id, task_id, lost_count
+), slept AS (
+    INSERT INTO steps (run_id, step_id, kind, status, wake_at)
+    SELECT run_id, @step_id::text, 'sleep', 'succeeded', now() + @duration::interval
+    FROM released
+    ON CONFLICT (run_id, step_id) DO UPDATE
+        SET kind = EXCLUDED.kind, status = EXCLUDED.status, output = EXCLUDED.output,
+            error_code = EXCLUDED.error_code, error_message = EXCLUDED.error_message,
+            wake_at = EXCLUDED.wake_at, try_count = EXCLUDED.try_count, created_at = now()
+        WHERE steps.kind <> EXCLUDED.kind
+)
+INSERT INTO run_delayed (run_id, project_id, task_id, ready_at, lost_count, sleep_step_id)
+SELECT run_id, project_id, task_id, now() + @duration::interval, lost_count, @step_id::text
+FROM released
+RETURNING ready_at;
+
+-- name: LeaseResolveWait :one
+-- Ends the attempt of a wait whose Event the lookback found: the wait Step is stored with
+-- the Event's payload and the Run goes back to the queue.
+WITH released AS (
+    DELETE FROM run_leases
+    WHERE run_id = @run_id::uuid AND lease_epoch = @lease_epoch::bigint AND worker_id = @worker_id::uuid
+    RETURNING run_id, project_id, task_id, lost_count
+), recorded AS (
+    INSERT INTO steps (run_id, step_id, kind, status, output)
+    SELECT run_id, @step_id::text, 'wait', 'succeeded', sqlc.narg(payload)::bytea
+    FROM released
+    ON CONFLICT (run_id, step_id) DO UPDATE
+        SET kind = EXCLUDED.kind, status = EXCLUDED.status, output = EXCLUDED.output,
+            error_code = EXCLUDED.error_code, error_message = EXCLUDED.error_message,
+            wake_at = EXCLUDED.wake_at, try_count = EXCLUDED.try_count, created_at = now()
+        WHERE steps.kind <> EXCLUDED.kind
+)
+INSERT INTO run_queue (run_id, project_id, task_id, ready_at, lost_count)
+SELECT run_id, project_id, task_id, now(), lost_count
+FROM released
+RETURNING run_id;
+
+-- name: LeaseSuspendWait :one
+-- Ends the attempt: the Run waits in run_waits for an Event stored at or after @since,
+-- or the Run's creation when it is NULL, until @timeout has passed.
+WITH released AS (
+    DELETE FROM run_leases
+    WHERE run_id = @run_id::uuid AND lease_epoch = @lease_epoch::bigint AND worker_id = @worker_id::uuid
+    RETURNING run_id, project_id, task_id, lost_count
+)
+INSERT INTO run_waits (run_id, project_id, task_id, step_id, event_name, event_key, since, deadline_at, lost_count)
+SELECT released.run_id, released.project_id, released.task_id, @step_id::text, @event_name::text, @event_key::text,
+       COALESCE(sqlc.narg(since)::timestamptz, r.created_at), now() + @timeout::interval, released.lost_count
+FROM released
+JOIN runs r ON r.id = released.run_id
+RETURNING deadline_at;

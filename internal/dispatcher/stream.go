@@ -293,28 +293,23 @@ func (s *Service) SendCancels(ctx context.Context, cancels []domain.LeaseCancel)
 	defer s.mu.Unlock()
 
 	for _, c := range cancels {
+		logger := s.logger.With(
+			slog.String("worker_id", c.WorkerID.String()),
+			slog.String("run_id", c.Lease.RunID.String()),
+			slog.Int64("epoch", c.Lease.Epoch),
+		)
+
 		st, ok := s.streams[c.WorkerID]
 		if !ok {
-			s.logger.DebugContext(ctx, "timeout cancel not sent: stream not on this server",
-				slog.String("worker_id", c.WorkerID.String()),
-				slog.String("run_id", c.Lease.RunID.String()),
-			)
-
+			logger.DebugContext(ctx, "timeout cancel not sent: stream not on this server")
 			continue
 		}
 
 		select {
 		case st.out <- streamMessage{TimedOut: &c.Lease}:
-			s.logger.InfoContext(ctx, "timeout cancel sent",
-				slog.String("worker_id", c.WorkerID.String()),
-				slog.String("run_id", c.Lease.RunID.String()),
-				slog.Int64("epoch", c.Lease.Epoch),
-			)
+			logger.InfoContext(ctx, "timeout cancel sent")
 		default:
-			s.logger.WarnContext(ctx, "stream buffer full, ending the stream",
-				slog.String("worker_id", c.WorkerID.String()),
-				slog.String("run_id", c.Lease.RunID.String()),
-			)
+			logger.WarnContext(ctx, "stream buffer full, ending the stream")
 			s.endLocked(st)
 		}
 	}

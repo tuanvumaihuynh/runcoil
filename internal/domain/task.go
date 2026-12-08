@@ -14,6 +14,10 @@ const MaxRetryAttempts = 30
 // MaxRetryDelays is the most delays a retry policy may list.
 const MaxRetryDelays = 32
 
+// MinTimeout is the shortest timeout of a Task. PostgreSQL keeps an interval in
+// microseconds, so a shorter one could be stored as zero.
+const MinTimeout = time.Millisecond
+
 // TaskRef names a Task.
 type TaskRef struct {
 	ID   uuid.UUID

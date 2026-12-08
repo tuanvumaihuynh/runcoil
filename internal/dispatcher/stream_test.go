@@ -22,7 +22,7 @@ type streamStore struct {
 	notHeld  []domain.Lease
 	timedOut []domain.Lease
 	maxLost  int
-	claim   func(domain.ClaimRunsParams) ([]domain.Assign, error)
+	claim    func(domain.ClaimRunsParams) ([]domain.Assign, error)
 }
 
 func (f *streamStore) AttachStream(_ context.Context, params domain.AttachStreamParams) (domain.AttachStreamResult, error) {

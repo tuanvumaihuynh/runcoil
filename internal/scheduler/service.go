@@ -119,7 +119,13 @@ type Service struct {
 }
 
 // New creates the scheduler. It does nothing until Run.
-func New(cfg Config, logger *slog.Logger, runStore store.RunStore, workerStore store.WorkerStore, canceller Canceller) *Service {
+func New(
+	cfg Config,
+	logger *slog.Logger,
+	runStore store.RunStore,
+	workerStore store.WorkerStore,
+	canceller Canceller,
+) *Service {
 	return &Service{
 		cfg:         cfg,
 		logger:      logger,

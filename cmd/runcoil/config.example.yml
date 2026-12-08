@@ -34,8 +34,10 @@ scheduler:
   start_deadline_check_interval: 1s
   dead_worker_check_interval: 5s
   schedule_check_interval: 1s
+  timeout_check_interval: 1s
 
 run:
+  cancel_grace: 30s
   max_lost_attempts: 5
 
 bootstrap:

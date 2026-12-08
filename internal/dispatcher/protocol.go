@@ -132,8 +132,8 @@ func (s *Service) Heartbeat(worker domain.Worker) {
 }
 
 // Deregister ends the worker's session at the end of its drain. The attempts it still
-// holds go back to the queue without counting as lost, and its stream on this server
-// ends.
+// holds go back to the queue without counting as lost, or fail when their timeout cancel
+// is pending, and its stream on this server ends.
 func (s *Service) Deregister(ctx context.Context, worker domain.Worker, reason string) error {
 	released, err := s.workerStore.Deregister(ctx, worker.ID)
 	if err != nil {
@@ -150,7 +150,8 @@ func (s *Service) Deregister(ctx context.Context, worker domain.Worker, reason s
 		slog.String("worker_id", worker.ID.String()),
 		slog.String("app", worker.App),
 		slog.String("reason", reason),
-		slog.Int("released", released),
+		slog.Int("runs_requeued", released.Requeued),
+		slog.Int("runs_failed", released.Failed),
 	)
 
 	return nil

@@ -300,16 +300,16 @@ func TestJitterStaysInItsRange(t *testing.T) {
 type deregisterStore struct {
 	store.WorkerStore
 
-	released int
+	released domain.ReleasedLeases
 	err      error
 }
 
-func (f *deregisterStore) Deregister(context.Context, uuid.UUID) (int, error) {
+func (f *deregisterStore) Deregister(context.Context, uuid.UUID) (domain.ReleasedLeases, error) {
 	return f.released, f.err
 }
 
 func TestDeregisterEndsTheStream(t *testing.T) {
-	s := newStreamService(t, &deregisterStore{released: 2})
+	s := newStreamService(t, &deregisterStore{released: domain.ReleasedLeases{Requeued: 2}})
 	worker := domain.Worker{ID: uuid.New(), App: "shop"}
 	st := newStream(worker.ID, 1, 1, 1)
 	s.put(st)

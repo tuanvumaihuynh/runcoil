@@ -203,6 +203,10 @@ func (s *Store) AttachStream(ctx context.Context, params domain.AttachStreamPara
 			result.NotHeld = append(result.NotHeld, domain.Lease{RunID: row.RunID, Epoch: row.LeaseEpoch})
 		}
 
+		params.Attached(result.NotHeld)
+
+		// Listed once the stream is in the map: a cancel committed earlier is in this list,
+		// and a later one finds the stream. Told twice, a cancel does nothing more.
 		pending, err := s.queries.LeaseListPendingCancels(ctx, tx, params.WorkerID)
 		if err != nil {
 			return fmt.Errorf("list pending cancels: %w", err)
@@ -211,8 +215,6 @@ func (s *Store) AttachStream(ctx context.Context, params domain.AttachStreamPara
 		for _, row := range pending {
 			result.TimedOut = append(result.TimedOut, domain.Lease{RunID: row.RunID, Epoch: row.LeaseEpoch})
 		}
-
-		params.Attached(result.NotHeld)
 
 		return nil
 	})
@@ -346,10 +348,10 @@ func (s *Store) listAssigns(ctx context.Context, leases []gen.LeaseClaimRow) ([]
 
 // Deregister ends the worker's session and puts the attempts it still holds back in the
 // queue, in one transaction. A drain is not the worker's fault, so they do not count as
-// lost. It returns how many it put back, and domain.ErrSessionEnded when the session has
-// already ended.
-func (s *Store) Deregister(ctx context.Context, workerID uuid.UUID) (int, error) {
-	var released int
+// lost; an attempt with a pending timeout cancel ends its Run instead. It returns
+// domain.ErrSessionEnded when the session has already ended.
+func (s *Store) Deregister(ctx context.Context, workerID uuid.UUID) (domain.ReleasedLeases, error) {
+	var released domain.ReleasedLeases
 	err := s.db.WithTx(ctx, func(tx DB) error {
 		_, err := s.queries.WorkerDeregister(ctx, tx, workerID)
 		if isNoRowsError(err) {
@@ -360,17 +362,23 @@ func (s *Store) Deregister(ctx context.Context, workerID uuid.UUID) (int, error)
 			return fmt.Errorf("end session: %w", err)
 		}
 
-		ids, err := s.queries.LeaseReleaseOfWorker(ctx, tx, workerID)
+		rows, err := s.queries.LeaseReleaseOfWorker(ctx, tx, workerID)
 		if err != nil {
 			return fmt.Errorf("release leases: %w", err)
 		}
 
-		released = len(ids)
+		for _, row := range rows {
+			if row.Failed {
+				released.Failed++
+			} else {
+				released.Requeued++
+			}
+		}
 
 		return nil
 	})
 	if err != nil {
-		return 0, fmt.Errorf("deregister in transaction: %w", err)
+		return domain.ReleasedLeases{}, fmt.Errorf("deregister in transaction: %w", err)
 	}
 
 	return released, nil

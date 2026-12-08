@@ -208,7 +208,8 @@ RETURNING l.run_id, l.lease_epoch, l.worker_id;
 
 -- name: LeaseFinalizeUnackedCancels :many
 -- At most @batch_size attempts whose worker did not answer their cancel within @grace end
--- their Runs on the server. A late call from the worker gets STALE_LEASE.
+-- their Runs on the server. A late CompleteStep gets STALE_LEASE; a late CompleteRun
+-- changes nothing.
 WITH due AS (
     SELECT run_id
     FROM run_leases

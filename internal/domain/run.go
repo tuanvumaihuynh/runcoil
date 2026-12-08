@@ -80,9 +80,8 @@ type RunResult struct {
 }
 
 // End is how the result ends the Run. A failure that carries a Step's ID is that Step's
-// final error, so the Run fails with step_failed. A pending cancel replaces whatever End
-// says, so Cancelled ends the Run as a plain error only when the server asked for no
-// cancel.
+// final error, so the Run fails with step_failed. A pending cancel overrides End in the
+// store; Cancelled without one is an error.
 func (r RunResult) End() RunEnd {
 	if r.Cancelled {
 		return RunEnd{Status: RunStatusFailed, Failure: &Failure{

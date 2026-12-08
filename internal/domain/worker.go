@@ -74,8 +74,8 @@ func (r Registration) Validate() error {
 			return &RegistrationError{Message: "start deadline must be greater than 0", TaskName: def.Name}
 		}
 
-		if def.Timeout != nil && *def.Timeout <= 0 {
-			return &RegistrationError{Message: "timeout must be greater than 0", TaskName: def.Name}
+		if def.Timeout != nil && *def.Timeout < MinTimeout {
+			return &RegistrationError{Message: "timeout must be at least " + MinTimeout.String(), TaskName: def.Name}
 		}
 
 		if def.Schedule != nil {
@@ -188,6 +188,13 @@ type ClaimRunsParams struct {
 	StreamID     uuid.UUID
 	TaskIDs      []uuid.UUID
 	Slots        int
+}
+
+// ReleasedLeases is what Deregister did with the attempts a worker still held: back in
+// the queue, or, after a timeout cancel, failed with FailureCodeTimeout.
+type ReleasedLeases struct {
+	Requeued int
+	Failed   int
 }
 
 // DeadWorkers is what one sweep of the reaper did: the sessions it ended, and what became

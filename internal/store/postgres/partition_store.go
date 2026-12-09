@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -16,7 +17,7 @@ import (
 
 var _ store.PartitionStore = (*Store)(nil)
 
-// partitionLockKey is the advisory lock that lets one server at a time create partitions.
+// partitionLockKey is the advisory lock that lets one server at a time change partitions.
 const partitionLockKey = 0x72756e636f696c01
 
 // partitionedTable is a table split by day on its key, with the query that tells whether a
@@ -65,11 +66,19 @@ type partition struct {
 	upper         uuid.UUID
 }
 
-func (s *Store) CreatePartitions(ctx context.Context, daysAhead int) ([]string, error) {
-	var created []string
-	err := s.db.WithTx(ctx, func(tx DB) error {
-		var locked bool
-		if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock($1)`, int64(partitionLockKey)).Scan(&locked); err != nil {
+// partitionLockTimeout bounds how long a statement of a pass waits for a lock. DDL that
+// waits for a lock makes every query that comes after it wait too, so it gives up early
+// and the next pass tries again.
+const partitionLockTimeout = "5s"
+
+// withPartitionLock runs fn on a connection of its own that holds the partition lock, with
+// a lock timeout, and reports whether it got the lock. With several servers, one runs the
+// pass and the others skip it.
+func (s *Store) withPartitionLock(ctx context.Context, fn func(conn DB) error) (bool, error) {
+	var locked bool
+
+	err := s.db.WithConn(ctx, func(conn DB) error {
+		if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, int64(partitionLockKey)).Scan(&locked); err != nil {
 			return fmt.Errorf("lock partitions: %w", err)
 		}
 
@@ -77,41 +86,95 @@ func (s *Store) CreatePartitions(ctx context.Context, daysAhead int) ([]string, 
 			return nil
 		}
 
-		if _, err := tx.Exec(ctx, `SET LOCAL lock_timeout = '5s'`); err != nil {
+		// The connection is closed after the pass, which releases the lock and the setting.
+		if _, err := conn.Exec(ctx, `SET lock_timeout = '`+partitionLockTimeout+`'`); err != nil {
 			return fmt.Errorf("set lock timeout: %w", err)
 		}
 
-		var today time.Time
-		if err := tx.QueryRow(ctx, `SELECT date_trunc('day', now() AT TIME ZONE 'UTC')`).Scan(&today); err != nil {
-			return fmt.Errorf("read today: %w", err)
+		return fn(conn)
+	})
+
+	return locked, err
+}
+
+// missingPartition is a partition of a day that does not exist yet.
+type missingPartition struct {
+	parent, name string
+	lower, upper uuid.UUID
+}
+
+// missingPartitions finds the partitions of today and the next daysAhead days that no
+// partition covers.
+func missingPartitions(ctx context.Context, db DB, daysAhead int) ([]missingPartition, error) {
+	var today time.Time
+	if err := db.QueryRow(ctx, `SELECT date_trunc('day', now() AT TIME ZONE 'UTC')`).Scan(&today); err != nil {
+		return nil, fmt.Errorf("read today: %w", err)
+	}
+
+	var missing []missingPartition
+
+	for _, table := range partitionedTables {
+		parts, err := listPartitions(ctx, db, table.name)
+		if err != nil {
+			return nil, err
 		}
 
-		for _, table := range partitionedTables {
-			parts, err := listPartitions(ctx, tx, table.name)
-			if err != nil {
+		for d := range daysAhead + 1 {
+			day := today.AddDate(0, 0, d)
+			lower, upper := dayBounds(day)
+			if covered(parts, lower) {
+				continue
+			}
+
+			missing = append(missing, missingPartition{
+				parent: table.name,
+				name:   partitionName(table.name, day),
+				lower:  lower,
+				upper:  upper,
+			})
+		}
+	}
+
+	return missing, nil
+}
+
+func (s *Store) MissingPartitions(ctx context.Context, daysAhead int) ([]string, error) {
+	missing, err := missingPartitions(ctx, s.db, daysAhead)
+	if err != nil {
+		return nil, fmt.Errorf("find missing partitions: %w", err)
+	}
+
+	names := make([]string, 0, len(missing))
+	for _, m := range missing {
+		names = append(names, m.name)
+	}
+
+	return names, nil
+}
+
+func (s *Store) CreatePartitions(ctx context.Context, daysAhead int) ([]string, error) {
+	var created []string
+
+	_, err := s.withPartitionLock(ctx, func(conn DB) error {
+		missing, err := missingPartitions(ctx, conn, daysAhead)
+		if err != nil {
+			return err
+		}
+
+		for _, m := range missing {
+			if err := conn.WithTx(ctx, func(tx DB) error {
+				return createPartition(ctx, tx, m.parent, m.name, m.lower, m.upper)
+			}); err != nil {
 				return err
 			}
 
-			for d := range daysAhead + 1 {
-				day := today.AddDate(0, 0, d)
-				lower, upper := dayBounds(day)
-				if covered(parts, lower) {
-					continue
-				}
-
-				name := partitionName(table.name, day)
-				if err := createPartition(ctx, tx, table.name, name, lower, upper); err != nil {
-					return err
-				}
-
-				created = append(created, name)
-			}
+			created = append(created, m.name)
 		}
 
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("create partitions: %w", err)
+		return created, fmt.Errorf("create partitions: %w", err)
 	}
 
 	return created, nil
@@ -139,68 +202,101 @@ func createPartition(ctx context.Context, tx DB, parent, name string, lower, upp
 func (s *Store) DropExpiredPartitions(ctx context.Context, maxAge time.Duration) (store.DropExpiredPartitionsResult, error) {
 	var res store.DropExpiredPartitionsResult
 
-	var cutoff time.Time
-	if err := s.db.QueryRow(ctx, `SELECT now() - $1::bigint * interval '1 microsecond'`, maxAge.Microseconds()).Scan(&cutoff); err != nil {
-		return res, fmt.Errorf("read cutoff: %w", err)
-	}
-
-	boundary := uuidAt(cutoff)
-
-	if err := s.dropDetached(ctx, &res); err != nil {
-		return res, err
-	}
-
-	for _, table := range partitionedTables {
-		parts, err := listPartitions(ctx, s.db, table.name)
-		if err != nil {
-			return res, err
+	_, err := s.withPartitionLock(ctx, func(conn DB) error {
+		var cutoff time.Time
+		if err := conn.QueryRow(ctx, `SELECT now() - $1::bigint * interval '1 microsecond'`, maxAge.Microseconds()).Scan(&cutoff); err != nil {
+			return fmt.Errorf("read cutoff: %w", err)
 		}
 
-		for _, part := range parts {
-			if part.detachPending {
-				if err := s.detachAndDrop(ctx, table.name, part.name, "FINALIZE"); err != nil {
-					return res, err
-				}
-
-				res.Dropped = append(res.Dropped, part.name)
-
-				continue
-			}
-
-			if compareUUID(part.upper, boundary) > 0 {
-				continue
-			}
-
-			lower := uuid.Nil()
-			if part.lower != nil {
-				lower = *part.lower
-			}
-
-			var inUse bool
-			if err := s.db.QueryRow(ctx, table.inUse, lower, part.upper).Scan(&inUse); err != nil {
-				return res, fmt.Errorf("check %s: %w", part.name, err)
-			}
-
-			if inUse {
-				res.Kept = append(res.Kept, part.name)
-
-				continue
-			}
-
-			if err := s.detachAndDrop(ctx, table.name, part.name, "CONCURRENTLY"); err != nil {
-				return res, err
-			}
-
-			res.Dropped = append(res.Dropped, part.name)
+		if err := dropDetached(ctx, conn, &res); err != nil {
+			return err
 		}
+
+		// runs and steps share their days and their check, so a day is checked once.
+		inUse := map[inUseKey]bool{}
+		var errs []error
+
+		for _, table := range partitionedTables {
+			if err := dropExpired(ctx, conn, table, uuidAt(cutoff), inUse, &res); err != nil {
+				errs = append(errs, err)
+			}
+		}
+
+		return errors.Join(errs...)
+	})
+	if err != nil {
+		return res, fmt.Errorf("drop expired partitions: %w", err)
 	}
 
 	return res, nil
 }
 
+// inUseKey is one check of one key range.
+type inUseKey struct {
+	query        string
+	lower, upper uuid.UUID
+}
+
+// dropExpired drops the partitions of table whose keys are all below boundary and that
+// hold no work in progress.
+func dropExpired(ctx context.Context, conn DB, table partitionedTable, boundary uuid.UUID, inUse map[inUseKey]bool, res *store.DropExpiredPartitionsResult) error {
+	parts, err := listPartitions(ctx, conn, table.name)
+	if err != nil {
+		return err
+	}
+
+	// A table has at most one detach in progress, and a new concurrent detach fails while
+	// it waits, so a detach cut short is finished first, whatever its day.
+	for _, part := range parts {
+		if !part.detachPending {
+			continue
+		}
+
+		if err := detachAndDrop(ctx, conn, table.name, part.name, "FINALIZE"); err != nil {
+			return err
+		}
+
+		res.Dropped = append(res.Dropped, part.name)
+	}
+
+	for _, part := range parts {
+		if part.detachPending || compareUUID(part.upper, boundary) > 0 {
+			continue
+		}
+
+		key := inUseKey{query: table.inUse, upper: part.upper}
+		if part.lower != nil {
+			key.lower = *part.lower
+		}
+
+		used, checked := inUse[key]
+		if !checked {
+			if err := conn.QueryRow(ctx, table.inUse, key.lower, key.upper).Scan(&used); err != nil {
+				return fmt.Errorf("check %s: %w", part.name, err)
+			}
+
+			inUse[key] = used
+		}
+
+		if used {
+			res.Kept = append(res.Kept, part.name)
+
+			continue
+		}
+
+		if err := detachAndDrop(ctx, conn, table.name, part.name, "CONCURRENTLY"); err != nil {
+			return err
+		}
+
+		res.Dropped = append(res.Dropped, part.name)
+	}
+
+	return nil
+}
+
 // dropDetached drops the partitions an earlier pass detached but did not drop.
-func (s *Store) dropDetached(ctx context.Context, res *store.DropExpiredPartitionsResult) error {
-	rows, err := s.db.Query(ctx, listDetachedSQL)
+func dropDetached(ctx context.Context, conn DB, res *store.DropExpiredPartitionsResult) error {
+	rows, err := conn.Query(ctx, listDetachedSQL)
 	if err != nil {
 		return fmt.Errorf("list detached partitions: %w", err)
 	}
@@ -211,7 +307,7 @@ func (s *Store) dropDetached(ctx context.Context, res *store.DropExpiredPartitio
 	}
 
 	for _, name := range names {
-		if _, err := s.db.Exec(ctx, `DROP TABLE `+pgx.Identifier{name}.Sanitize()); err != nil {
+		if _, err := conn.Exec(ctx, `DROP TABLE `+pgx.Identifier{name}.Sanitize()); err != nil {
 			return fmt.Errorf("drop %s: %w", name, err)
 		}
 
@@ -223,16 +319,17 @@ func (s *Store) dropDetached(ctx context.Context, res *store.DropExpiredPartitio
 
 // detachAndDrop detaches a partition with mode CONCURRENTLY, which does not block queries
 // on the parent and cannot run in a transaction, or FINALIZE, which ends a concurrent
-// detach that was interrupted. Then it drops the partition.
-func (s *Store) detachAndDrop(ctx context.Context, parent, name, mode string) error {
+// detach that was cut short. Then it drops the partition. A concurrent detach that gives
+// up while it waits stays pending, and the next pass finalizes it.
+func detachAndDrop(ctx context.Context, conn DB, parent, name, mode string) error {
 	p := pgx.Identifier{parent}.Sanitize()
 	n := pgx.Identifier{name}.Sanitize()
 
-	if _, err := s.db.Exec(ctx, fmt.Sprintf(`ALTER TABLE %s DETACH PARTITION %s %s`, p, n, mode)); err != nil {
+	if _, err := conn.Exec(ctx, fmt.Sprintf(`ALTER TABLE %s DETACH PARTITION %s %s`, p, n, mode)); err != nil {
 		return fmt.Errorf("detach %s: %w", name, err)
 	}
 
-	if _, err := s.db.Exec(ctx, `DROP TABLE `+n); err != nil {
+	if _, err := conn.Exec(ctx, `DROP TABLE `+n); err != nil {
 		return fmt.Errorf("drop %s: %w", name, err)
 	}
 

@@ -142,6 +142,7 @@ type fakePartitionStore struct {
 	maxAge  time.Duration
 	block   chan struct{}
 	err     error
+	missing []string
 }
 
 func (f *fakePartitionStore) CreatePartitions(_ context.Context, daysAhead int) ([]string, error) {
@@ -154,6 +155,13 @@ func (f *fakePartitionStore) CreatePartitions(_ context.Context, daysAhead int) 
 	}
 
 	return []string{"runs_p20261210"}, nil
+}
+
+func (f *fakePartitionStore) MissingPartitions(_ context.Context, daysAhead int) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return f.missing, nil
 }
 
 func (f *fakePartitionStore) DropExpiredPartitions(ctx context.Context, maxAge time.Duration) (store.DropExpiredPartitionsResult, error) {
@@ -404,15 +412,13 @@ func TestRetentionRunsAtStartAndEachInterval(t *testing.T) {
 	assert.Equal(t, 30*24*time.Hour, maxAge)
 }
 
-func TestAFailedCreateSkipsTheDropOfThatPass(t *testing.T) {
+func TestAFailedCreateStillDropsInThatPass(t *testing.T) {
 	partitions := &fakePartitionStore{err: errors.New("lock timeout")}
 	s := New(testConfig(), slog.New(slog.DiscardHandler), &fakeRunStore{}, &fakeWorkerStore{}, partitions, &fakeCanceller{})
 	start(t, s)
 
-	require.Eventually(t, func() bool { c, _, _ := partitions.calls(); return c >= 3 }, time.Second, 5*time.Millisecond)
-
-	_, drops, _ := partitions.calls()
-	assert.Zero(t, drops)
+	require.Eventually(t, func() bool { _, d, _ := partitions.calls(); return d >= 3 }, time.Second, 5*time.Millisecond,
+		"a failed create does not stop the drop of expired days")
 }
 
 func TestASlowDropHoldsUpNoOtherJob(t *testing.T) {
@@ -434,9 +440,16 @@ func TestASlowDropHoldsUpNoOtherJob(t *testing.T) {
 	}
 }
 
-func TestCreatePartitionsAtBootReturnsTheError(t *testing.T) {
+func TestPreparePartitionsAtBootToleratesAFailedCreate(t *testing.T) {
 	partitions := &fakePartitionStore{err: errors.New("lock timeout")}
 	s := New(testConfig(), slog.New(slog.DiscardHandler), &fakeRunStore{}, &fakeWorkerStore{}, partitions, &fakeCanceller{})
 
-	require.ErrorContains(t, s.CreatePartitions(context.Background()), "lock timeout")
+	require.NoError(t, s.PreparePartitions(context.Background()), "today and tomorrow have their partitions")
+}
+
+func TestPreparePartitionsAtBootFailsWithoutTodayOrTomorrow(t *testing.T) {
+	partitions := &fakePartitionStore{err: errors.New("lock timeout"), missing: []string{"runs_p20261210"}}
+	s := New(testConfig(), slog.New(slog.DiscardHandler), &fakeRunStore{}, &fakeWorkerStore{}, partitions, &fakeCanceller{})
+
+	require.ErrorContains(t, s.PreparePartitions(context.Background()), "runs_p20261210")
 }

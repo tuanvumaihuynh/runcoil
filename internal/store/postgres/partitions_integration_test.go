@@ -113,3 +113,96 @@ func TestIntegrationDropFinishesAnEarlierPass(t *testing.T) {
 	assert.Equal(t, []string{"steps_legacy"}, res.Dropped)
 	assert.Zero(t, f.count(`SELECT count(*) FROM pg_class WHERE relname = 'steps_legacy'`))
 }
+
+func TestIntegrationDropFinalizesADetachCutShort(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test")
+	}
+
+	f := newFixture(t)
+	ctx := context.Background()
+	newest := f.partitionsOf("runs")[3]
+
+	// A detach that gives up while a transaction reads runs stays pending, and blocks any
+	// other concurrent detach of runs until it is finalized.
+	reader, err := f.pool.Begin(ctx)
+	require.NoError(t, err)
+	_, err = reader.Exec(ctx, `SELECT count(*) FROM runs`)
+	require.NoError(t, err)
+
+	conn, err := f.pool.Acquire(ctx)
+	require.NoError(t, err)
+	_, err = conn.Exec(ctx, `SET statement_timeout = '300ms'`)
+	require.NoError(t, err)
+	_, err = conn.Exec(ctx, `ALTER TABLE runs DETACH PARTITION `+newest+` CONCURRENTLY`)
+	require.Error(t, err)
+	conn.Hijack().Close(ctx)
+	require.NoError(t, reader.Commit(ctx))
+	require.Equal(t, 1, f.count(`SELECT count(*) FROM pg_inherits WHERE inhdetachpending`))
+
+	res, err := f.store.DropExpiredPartitions(ctx, -72*time.Hour)
+	require.NoError(t, err)
+	assert.Len(t, res.Dropped, 10, "the pending detach, though its day has not expired, and every expired day")
+	assert.Empty(t, f.partitionsOf("runs"))
+	assert.Len(t, f.partitionsOf("steps"), 1, "the last day ends after the cutoff")
+}
+
+func TestIntegrationDropGoesOnAfterATableFails(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test")
+	}
+
+	f := newFixture(t)
+	ctx := context.Background()
+
+	// A transaction that holds runs makes its detach give up after the lock timeout.
+	locker, err := f.pool.Begin(ctx)
+	require.NoError(t, err)
+	_, err = locker.Exec(ctx, `LOCK TABLE runs_legacy IN SHARE UPDATE EXCLUSIVE MODE`)
+	require.NoError(t, err)
+
+	res, err := f.store.DropExpiredPartitions(ctx, -72*time.Hour)
+	require.ErrorContains(t, err, "lock timeout")
+	require.NoError(t, locker.Rollback(ctx))
+
+	assert.Len(t, res.Dropped, 6, "steps and events are dropped")
+	assert.Len(t, f.partitionsOf("runs"), 4)
+	assert.Len(t, f.partitionsOf("steps"), 1)
+	assert.Len(t, f.partitionsOf("events"), 1)
+}
+
+func TestIntegrationPartitionPassSkipsWhileAnotherServerHoldsTheLock(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test")
+	}
+
+	f := newFixture(t)
+	ctx := context.Background()
+
+	other, err := f.pool.Acquire(ctx)
+	require.NoError(t, err)
+	defer other.Release()
+
+	_, err = other.Exec(ctx, `SELECT pg_advisory_lock($1)`, int64(0x72756e636f696c01))
+	require.NoError(t, err)
+
+	created, err := f.store.CreatePartitions(ctx, 5)
+	require.NoError(t, err)
+	assert.Empty(t, created)
+
+	res, err := f.store.DropExpiredPartitions(ctx, -72*time.Hour)
+	require.NoError(t, err)
+	assert.Empty(t, res.Dropped)
+	assert.Len(t, f.partitionsOf("runs"), 4)
+
+	missing, err := f.store.MissingPartitions(ctx, 5)
+	require.NoError(t, err)
+	assert.Len(t, missing, 6, "days 4 and 5 for each table")
+
+	_, err = other.Exec(ctx, `SELECT pg_advisory_unlock($1)`, int64(0x72756e636f696c01))
+	require.NoError(t, err)
+
+	created, err = f.store.CreatePartitions(ctx, 5)
+	require.NoError(t, err)
+	assert.Len(t, created, 6)
+}

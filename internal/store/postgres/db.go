@@ -20,6 +20,11 @@ type DB interface {
 	// WithTx runs txFunc in a transaction. It commits when txFunc returns nil
 	// and rolls back otherwise. Inside txFunc, WithTx reuses the transaction.
 	WithTx(ctx context.Context, txFunc func(DB) error) error
+
+	// WithConn runs connFunc on one connection, for session settings and session locks.
+	// The connection is closed after connFunc, so they never go back to the pool. Inside
+	// a transaction, WithConn reuses the transaction.
+	WithConn(ctx context.Context, connFunc func(DB) error) error
 }
 
 var _ DB = (*Client)(nil)
@@ -40,8 +45,14 @@ func NewClient(pool *pgxpool.Pool) *Client {
 }
 
 // WithTx runs txFunc in a new transaction.
-func (c *Client) WithTx(ctx context.Context, txFunc func(DB) error) (err error) {
-	tx, err := c.Begin(ctx)
+func (c *Client) WithTx(ctx context.Context, txFunc func(DB) error) error {
+	return runTx(ctx, c.Begin, txFunc)
+}
+
+// runTx begins a transaction with begin, runs txFunc in it, and commits when txFunc
+// returns nil or rolls back otherwise.
+func runTx(ctx context.Context, begin func(context.Context) (pgx.Tx, error), txFunc func(DB) error) (err error) {
+	tx, err := begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin transaction: %w", err)
 	}
@@ -67,6 +78,36 @@ func (c *Client) WithTx(ctx context.Context, txFunc func(DB) error) (err error) 
 
 func (t *txWrapper) WithTx(_ context.Context, txFunc func(DB) error) error {
 	return txFunc(t)
+}
+
+func (t *txWrapper) WithConn(_ context.Context, connFunc func(DB) error) error {
+	return connFunc(t)
+}
+
+// WithConn takes a connection out of the pool for connFunc and closes it after.
+func (c *Client) WithConn(ctx context.Context, connFunc func(DB) error) error {
+	pooled, err := c.Acquire(ctx)
+	if err != nil {
+		return fmt.Errorf("acquire connection: %w", err)
+	}
+
+	conn := pooled.Hijack()
+	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
+
+	return connFunc(&connWrapper{Conn: conn})
+}
+
+// connWrapper is a DB on one connection, outside the pool.
+type connWrapper struct {
+	*pgx.Conn
+}
+
+func (c *connWrapper) WithTx(ctx context.Context, txFunc func(DB) error) error {
+	return runTx(ctx, c.Begin, txFunc)
+}
+
+func (c *connWrapper) WithConn(_ context.Context, connFunc func(DB) error) error {
+	return connFunc(c)
 }
 
 // isNoRowsError reports whether err is pgx's "no rows" error.

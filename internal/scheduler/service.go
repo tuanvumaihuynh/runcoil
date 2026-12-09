@@ -29,6 +29,10 @@ const maxLostAttemptsCap = 100
 // so a server that misses passes, or a clock near midnight, never meets a day with none.
 const partitionDaysAhead = 3
 
+// partitionDaysNeeded is how many days after today must have their partitions for the
+// server to start: a write lands in today's partition, or in tomorrow's near midnight.
+const partitionDaysNeeded = 1
+
 // minRetentionMaxAge keeps at least one whole day of partitions.
 const minRetentionMaxAge = 24 * time.Hour
 
@@ -167,16 +171,35 @@ func New(
 	}
 }
 
-// CreatePartitions makes the partitions of today and the next days that do not exist yet.
-// main calls it at boot, before any Run or Event can be written.
-func (s *Service) CreatePartitions(ctx context.Context) error {
-	created, err := s.partitionStore.CreatePartitions(ctx, partitionDaysAhead)
-	if err != nil {
-		return fmt.Errorf("create partitions: %w", err)
+// PreparePartitions makes the partitions of today and the next days that do not exist yet.
+// main calls it at boot, before any Run or Event can be written. It fails only when today
+// or tomorrow has no partition: a failure on the days after is logged, and the retention
+// pass tries again.
+func (s *Service) PreparePartitions(ctx context.Context) error {
+	if err := s.createPartitions(ctx); err != nil {
+		s.logger.WarnContext(ctx, "create partitions failed", slog.Any("error", err))
 	}
 
+	missing, err := s.partitionStore.MissingPartitions(ctx, partitionDaysNeeded)
+	if err != nil {
+		return fmt.Errorf("find missing partitions: %w", err)
+	}
+
+	if len(missing) > 0 {
+		return fmt.Errorf("partitions missing for today or tomorrow: %v", missing)
+	}
+
+	return nil
+}
+
+func (s *Service) createPartitions(ctx context.Context) error {
+	created, err := s.partitionStore.CreatePartitions(ctx, partitionDaysAhead)
 	if len(created) > 0 {
 		s.logger.InfoContext(ctx, "partitions created", slog.Any("partitions", created))
+	}
+
+	if err != nil {
+		return fmt.Errorf("create partitions: %w", err)
 	}
 
 	return nil
@@ -263,12 +286,8 @@ func (s *Service) runRetention(ctx context.Context) {
 // keepPartitions is one retention pass. A failed step is logged and tried again at the
 // next pass; a concurrent detach cut short is finished by it.
 func (s *Service) keepPartitions(ctx context.Context) {
-	if err := s.CreatePartitions(ctx); err != nil {
-		if ctx.Err() == nil {
-			s.logger.ErrorContext(ctx, "create partitions failed", slog.Any("error", err))
-		}
-
-		return
+	if err := s.createPartitions(ctx); err != nil && ctx.Err() == nil {
+		s.logger.ErrorContext(ctx, "create partitions failed", slog.Any("error", err))
 	}
 
 	res, err := s.partitionStore.DropExpiredPartitions(ctx, s.cfg.RetentionMaxAge)

@@ -101,8 +101,8 @@ func run() error {
 
 	cfg.Scheduler.WorkerTTL = cfg.Dispatcher.WorkerTTL
 	schedulerService := scheduler.New(cfg.Scheduler, logger, store, store, store, dispatcherService)
-	if err := schedulerService.CreatePartitions(ctx); err != nil {
-		return fmt.Errorf("create partitions: %w", err)
+	if err := schedulerService.PreparePartitions(ctx); err != nil {
+		return fmt.Errorf("prepare partitions: %w", err)
 	}
 
 	// The API serves the health checks of the whole process, so the probes call one port.

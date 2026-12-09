@@ -86,7 +86,11 @@ type TaskDefinition struct {
 	Schedule *Schedule `protobuf:"bytes,4,opt,name=schedule,proto3" json:"schedule,omitempty"`
 	// How long one attempt may run. Past it the server cancels the attempt and the Run
 	// fails with TIMEOUT. Unset: no timeout.
-	Timeout       *durationpb.Duration `protobuf:"bytes,5,opt,name=timeout,proto3" json:"timeout,omitempty"`
+	Timeout *durationpb.Duration `protobuf:"bytes,5,opt,name=timeout,proto3" json:"timeout,omitempty"`
+	// Each Event sent with one of these names starts a Run of the Task, with the Event's
+	// data as input. Only Events sent after the Register count. Empty: no triggers, and
+	// earlier ones are removed.
+	Triggers      []*EventTrigger `protobuf:"bytes,6,rep,name=triggers,proto3" json:"triggers,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -156,6 +160,58 @@ func (x *TaskDefinition) GetTimeout() *durationpb.Duration {
 	return nil
 }
 
+func (x *TaskDefinition) GetTriggers() []*EventTrigger {
+	if x != nil {
+		return x.Triggers
+	}
+	return nil
+}
+
+// Starts a Run of its Task for each Event of this name.
+type EventTrigger struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Event         string                 `protobuf:"bytes,1,opt,name=event,proto3" json:"event,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EventTrigger) Reset() {
+	*x = EventTrigger{}
+	mi := &file_runcoil_v1_task_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EventTrigger) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EventTrigger) ProtoMessage() {}
+
+func (x *EventTrigger) ProtoReflect() protoreflect.Message {
+	mi := &file_runcoil_v1_task_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EventTrigger.ProtoReflect.Descriptor instead.
+func (*EventTrigger) Descriptor() ([]byte, []int) {
+	return file_runcoil_v1_task_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *EventTrigger) GetEvent() string {
+	if x != nil {
+		return x.Event
+	}
+	return ""
+}
+
 type RetryPolicy struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The first attempt included. Zero: the server's default.
@@ -168,7 +224,7 @@ type RetryPolicy struct {
 
 func (x *RetryPolicy) Reset() {
 	*x = RetryPolicy{}
-	mi := &file_runcoil_v1_task_proto_msgTypes[1]
+	mi := &file_runcoil_v1_task_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -180,7 +236,7 @@ func (x *RetryPolicy) String() string {
 func (*RetryPolicy) ProtoMessage() {}
 
 func (x *RetryPolicy) ProtoReflect() protoreflect.Message {
-	mi := &file_runcoil_v1_task_proto_msgTypes[1]
+	mi := &file_runcoil_v1_task_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -193,7 +249,7 @@ func (x *RetryPolicy) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RetryPolicy.ProtoReflect.Descriptor instead.
 func (*RetryPolicy) Descriptor() ([]byte, []int) {
-	return file_runcoil_v1_task_proto_rawDescGZIP(), []int{1}
+	return file_runcoil_v1_task_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *RetryPolicy) GetMaxAttempts() uint32 {
@@ -222,7 +278,7 @@ type Schedule struct {
 
 func (x *Schedule) Reset() {
 	*x = Schedule{}
-	mi := &file_runcoil_v1_task_proto_msgTypes[2]
+	mi := &file_runcoil_v1_task_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -234,7 +290,7 @@ func (x *Schedule) String() string {
 func (*Schedule) ProtoMessage() {}
 
 func (x *Schedule) ProtoReflect() protoreflect.Message {
-	mi := &file_runcoil_v1_task_proto_msgTypes[2]
+	mi := &file_runcoil_v1_task_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -247,7 +303,7 @@ func (x *Schedule) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Schedule.ProtoReflect.Descriptor instead.
 func (*Schedule) Descriptor() ([]byte, []int) {
-	return file_runcoil_v1_task_proto_rawDescGZIP(), []int{2}
+	return file_runcoil_v1_task_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *Schedule) GetCron() string {
@@ -269,14 +325,19 @@ var File_runcoil_v1_task_proto protoreflect.FileDescriptor
 const file_runcoil_v1_task_proto_rawDesc = "" +
 	"\n" +
 	"\x15runcoil/v1/task.proto\x12\n" +
-	"runcoil.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1egoogle/protobuf/duration.proto\"\x88\x02\n" +
+	"runcoil.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1egoogle/protobuf/duration.proto\"\xa4\x03\n" +
 	"\x0eTaskDefinition\x12\x1e\n" +
 	"\x04name\x18\x01 \x01(\tB\n" +
 	"\xbaH\ar\x05\x10\x01(\xff\x01R\x04name\x12-\n" +
 	"\x05retry\x18\x02 \x01(\v2\x17.runcoil.v1.RetryPolicyR\x05retry\x12@\n" +
 	"\x0estart_deadline\x18\x03 \x01(\v2\x19.google.protobuf.DurationR\rstartDeadline\x120\n" +
 	"\bschedule\x18\x04 \x01(\v2\x14.runcoil.v1.ScheduleR\bschedule\x123\n" +
-	"\atimeout\x18\x05 \x01(\v2\x19.google.protobuf.DurationR\atimeout\"c\n" +
+	"\atimeout\x18\x05 \x01(\v2\x19.google.protobuf.DurationR\atimeout\x12\x99\x01\n" +
+	"\btriggers\x18\x06 \x03(\v2\x18.runcoil.v1.EventTriggerBc\xbaH`\xba\x01X\n" +
+	"\x15triggers.unique_event\x12 each event name must appear once\x1a\x1dthis.map(t, t.event).unique()\x92\x01\x02\x10 R\btriggers\"0\n" +
+	"\fEventTrigger\x12 \n" +
+	"\x05event\x18\x01 \x01(\tB\n" +
+	"\xbaH\ar\x05\x10\x01(\xff\x01R\x05event\"c\n" +
 	"\vRetryPolicy\x12!\n" +
 	"\fmax_attempts\x18\x01 \x01(\rR\vmaxAttempts\x121\n" +
 	"\x06delays\x18\x02 \x03(\v2\x19.google.protobuf.DurationR\x06delays\"S\n" +
@@ -304,26 +365,28 @@ func file_runcoil_v1_task_proto_rawDescGZIP() []byte {
 }
 
 var file_runcoil_v1_task_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_runcoil_v1_task_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
+var file_runcoil_v1_task_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
 var file_runcoil_v1_task_proto_goTypes = []any{
 	(OverlapPolicy)(0),          // 0: runcoil.v1.OverlapPolicy
 	(*TaskDefinition)(nil),      // 1: runcoil.v1.TaskDefinition
-	(*RetryPolicy)(nil),         // 2: runcoil.v1.RetryPolicy
-	(*Schedule)(nil),            // 3: runcoil.v1.Schedule
-	(*durationpb.Duration)(nil), // 4: google.protobuf.Duration
+	(*EventTrigger)(nil),        // 2: runcoil.v1.EventTrigger
+	(*RetryPolicy)(nil),         // 3: runcoil.v1.RetryPolicy
+	(*Schedule)(nil),            // 4: runcoil.v1.Schedule
+	(*durationpb.Duration)(nil), // 5: google.protobuf.Duration
 }
 var file_runcoil_v1_task_proto_depIdxs = []int32{
-	2, // 0: runcoil.v1.TaskDefinition.retry:type_name -> runcoil.v1.RetryPolicy
-	4, // 1: runcoil.v1.TaskDefinition.start_deadline:type_name -> google.protobuf.Duration
-	3, // 2: runcoil.v1.TaskDefinition.schedule:type_name -> runcoil.v1.Schedule
-	4, // 3: runcoil.v1.TaskDefinition.timeout:type_name -> google.protobuf.Duration
-	4, // 4: runcoil.v1.RetryPolicy.delays:type_name -> google.protobuf.Duration
-	0, // 5: runcoil.v1.Schedule.overlap:type_name -> runcoil.v1.OverlapPolicy
-	6, // [6:6] is the sub-list for method output_type
-	6, // [6:6] is the sub-list for method input_type
-	6, // [6:6] is the sub-list for extension type_name
-	6, // [6:6] is the sub-list for extension extendee
-	0, // [0:6] is the sub-list for field type_name
+	3, // 0: runcoil.v1.TaskDefinition.retry:type_name -> runcoil.v1.RetryPolicy
+	5, // 1: runcoil.v1.TaskDefinition.start_deadline:type_name -> google.protobuf.Duration
+	4, // 2: runcoil.v1.TaskDefinition.schedule:type_name -> runcoil.v1.Schedule
+	5, // 3: runcoil.v1.TaskDefinition.timeout:type_name -> google.protobuf.Duration
+	2, // 4: runcoil.v1.TaskDefinition.triggers:type_name -> runcoil.v1.EventTrigger
+	5, // 5: runcoil.v1.RetryPolicy.delays:type_name -> google.protobuf.Duration
+	0, // 6: runcoil.v1.Schedule.overlap:type_name -> runcoil.v1.OverlapPolicy
+	7, // [7:7] is the sub-list for method output_type
+	7, // [7:7] is the sub-list for method input_type
+	7, // [7:7] is the sub-list for extension type_name
+	7, // [7:7] is the sub-list for extension extendee
+	0, // [0:7] is the sub-list for field type_name
 }
 
 func init() { file_runcoil_v1_task_proto_init() }
@@ -337,7 +400,7 @@ func file_runcoil_v1_task_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_runcoil_v1_task_proto_rawDesc), len(file_runcoil_v1_task_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   3,
+			NumMessages:   4,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

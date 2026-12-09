@@ -190,7 +190,7 @@ func (s *Store) SendEventStep(ctx context.Context, params domain.SendEventStepPa
 	return record, nil
 }
 
-// createEvent stores the Event, and puts it in the inbox when it has a key.
+// createEvent stores the Event and puts it in the inbox.
 func (s *Store) createEvent(ctx context.Context, tx DB, event domain.Event) error {
 	var key *string
 	if event.Key != "" {
@@ -208,10 +208,6 @@ func (s *Store) createEvent(ctx context.Context, tx DB, event domain.Event) erro
 		return fmt.Errorf("create event: %w", err)
 	}
 
-	if key == nil {
-		return nil
-	}
-
 	if err := s.queries.EventInboxAdd(ctx, tx, gen.EventInboxAddParams{EventID: event.ID, ProjectID: event.ProjectID}); err != nil {
 		return fmt.Errorf("add event to inbox: %w", err)
 	}
@@ -219,9 +215,10 @@ func (s *Store) createEvent(ctx context.Context, tx DB, event domain.Event) erro
 	return nil
 }
 
-// ProcessEvents takes at most batchSize Events from the inbox and resumes the Runs that
-// wait for them. The key locks come first and in a statement of their own, so the resolve
-// sees every wait committed on those keys.
+// ProcessEvents takes at most batchSize Events from the inbox, starts the Runs their
+// triggers ask for, and resumes the Runs that wait for them. The key locks come before the
+// resolve and in a statement of their own, so the resolve sees every wait committed on
+// those keys.
 func (s *Store) ProcessEvents(ctx context.Context, batchSize int) (domain.ProcessedEvents, error) {
 	var processed domain.ProcessedEvents
 	err := s.db.WithTx(ctx, func(tx DB) error {
@@ -234,6 +231,11 @@ func (s *Store) ProcessEvents(ctx context.Context, batchSize int) (domain.Proces
 			return nil
 		}
 
+		started, err := s.startTriggeredRuns(ctx, tx, ids)
+		if err != nil {
+			return err
+		}
+
 		if err := s.queries.EventKeysLock(ctx, tx, ids); err != nil {
 			return fmt.Errorf("lock event keys: %w", err)
 		}
@@ -243,7 +245,7 @@ func (s *Store) ProcessEvents(ctx context.Context, batchSize int) (domain.Proces
 			return fmt.Errorf("resolve waits: %w", err)
 		}
 
-		processed = domain.ProcessedEvents{Events: len(ids), Resumed: len(runs)}
+		processed = domain.ProcessedEvents{Events: len(ids), Started: started, Resumed: len(runs)}
 
 		return nil
 	})
@@ -252,6 +254,36 @@ func (s *Store) ProcessEvents(ctx context.Context, batchSize int) (domain.Proces
 	}
 
 	return processed, nil
+}
+
+// startTriggeredRuns queues a Run for each Event of eventIDs and each Task triggered by its
+// name, and returns how many.
+func (s *Store) startTriggeredRuns(ctx context.Context, tx DB, eventIDs []uuid.UUID) (int, error) {
+	pairs, err := s.queries.TaskTriggerListForEvents(ctx, tx, eventIDs)
+	if err != nil {
+		return 0, fmt.Errorf("list triggers: %w", err)
+	}
+
+	if len(pairs) == 0 {
+		return 0, nil
+	}
+
+	params := gen.RunCreateTriggeredParams{
+		Ids:      make([]uuid.UUID, len(pairs)),
+		EventIds: make([]uuid.UUID, len(pairs)),
+		TaskIds:  make([]uuid.UUID, len(pairs)),
+	}
+	for i, p := range pairs {
+		params.Ids[i] = uuid.NewV7()
+		params.EventIds[i] = p.EventID
+		params.TaskIds[i] = p.TaskID
+	}
+
+	if err := s.queries.RunCreateTriggered(ctx, tx, params); err != nil {
+		return 0, fmt.Errorf("create triggered runs: %w", err)
+	}
+
+	return len(pairs), nil
 }
 
 // ExpireWaits times out at most batchSize waits past their deadline, and returns how many.

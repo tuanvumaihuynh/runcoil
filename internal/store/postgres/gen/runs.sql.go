@@ -107,6 +107,38 @@ func (q *Queries) RunCreateScheduled(ctx context.Context, db DBTX, arg RunCreate
 	return err
 }
 
+const runCreateTriggered = `-- name: RunCreateTriggered :exec
+WITH v AS (
+    SELECT unnest($1::uuid[]) AS id, unnest($2::uuid[]) AS event_id,
+           unnest($3::uuid[]) AS task_id
+), created AS (
+    INSERT INTO runs (id, created_at, project_id, task_id, source, event_id, status, input, config)
+    SELECT v.id, now(), t.project_id, t.id, 'event', e.id, 'queued', e.payload,
+           jsonb_build_object('retry', t.retry_policy, 'timeout', t.timeout)
+    FROM v
+    JOIN events e ON e.id = v.event_id
+    JOIN tasks t ON t.id = v.task_id
+    RETURNING id, project_id, task_id
+)
+INSERT INTO run_queue (run_id, project_id, task_id, ready_at, start_deadline_at)
+SELECT c.id, c.project_id, c.task_id, now(), now() + t.start_deadline
+FROM created c
+JOIN tasks t ON t.id = c.task_id
+`
+
+type RunCreateTriggeredParams struct {
+	Ids      []uuid.UUID
+	EventIds []uuid.UUID
+	TaskIds  []uuid.UUID
+}
+
+// One queued Run per pair of @event_ids and @task_ids, with the Event's payload as input.
+// config keeps the Task's retry policy and timeout, and the queue row its start deadline.
+func (q *Queries) RunCreateTriggered(ctx context.Context, db DBTX, arg RunCreateTriggeredParams) error {
+	_, err := db.Exec(ctx, runCreateTriggered, arg.Ids, arg.EventIds, arg.TaskIds)
+	return err
+}
+
 const runFinish = `-- name: RunFinish :one
 WITH released AS (
     DELETE FROM run_leases

@@ -3,7 +3,6 @@ INSERT INTO events (id, project_id, name, key, payload)
 VALUES (@id::uuid, @project_id::uuid, @name::text, sqlc.narg(key)::text, sqlc.narg(payload)::bytea);
 
 -- name: EventInboxAdd :exec
--- Only an Event with a key goes to the inbox: one with no key resolves no wait.
 INSERT INTO event_inbox (event_id, project_id) VALUES (@event_id::uuid, @project_id::uuid);
 
 -- name: EventKeyLock :exec

@@ -79,6 +79,7 @@ type Run struct {
 	StartedAt    *time.Time
 	EndedAt      *time.Time
 	Source       string
+	EventID      *uuid.UUID
 }
 
 type RunDelayed struct {
@@ -175,6 +176,14 @@ type Task struct {
 	UpdatedAt        time.Time
 	LastRegisteredAt time.Time
 	Timeout          pgtype.Interval
+}
+
+type TaskTrigger struct {
+	ID        uuid.UUID
+	ProjectID uuid.UUID
+	TaskID    uuid.UUID
+	EventName string
+	CreatedAt time.Time
 }
 
 type User struct {

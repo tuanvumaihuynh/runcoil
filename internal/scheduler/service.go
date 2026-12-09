@@ -333,7 +333,8 @@ func (s *Service) finalizeUnackedCancels(ctx context.Context) {
 	}
 }
 
-// processEvents resumes the Runs waiting for one batch of sent Events. A failed batch is
+// processEvents starts the triggered Runs and resumes the waiting Runs of one batch of sent
+// Events. A failed batch is
 // tried again at the next tick.
 func (s *Service) processEvents(ctx context.Context) {
 	processed, err := s.runStore.ProcessEvents(ctx, batchSize)
@@ -348,6 +349,7 @@ func (s *Service) processEvents(ctx context.Context) {
 	if processed.Events > 0 {
 		s.logger.DebugContext(ctx, "events processed",
 			slog.Int("events", processed.Events),
+			slog.Int("runs_started", processed.Started),
 			slog.Int("runs_resumed", processed.Resumed),
 		)
 	}

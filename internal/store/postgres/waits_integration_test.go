@@ -283,11 +283,11 @@ func TestIntegrationWaitLooksBack(t *testing.T) {
 		assert.Equal(t, "timed_out", st.Status)
 	})
 
-	t.Run("an Event with no key goes to no inbox", func(t *testing.T) {
-		before := f.count(`SELECT count(*) FROM event_inbox`)
+	t.Run("an Event with no key resumes no Run", func(t *testing.T) {
+		f.process()
 		f.send(f.event("order.paid", "", ""))
 
-		assert.Equal(t, before, f.count(`SELECT count(*) FROM event_inbox`))
+		assert.Equal(t, domain.ProcessedEvents{Events: 1}, f.process())
 	})
 }
 

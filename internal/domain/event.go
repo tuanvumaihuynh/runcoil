@@ -12,7 +12,8 @@ const (
 	MaxEventKeyBytes  = 1024
 )
 
-// Event resolves the waits on its name and key. An empty Key resolves none.
+// Event starts a Run of each Task triggered by its name, and resolves the waits on its name
+// and key. An empty Key resolves none.
 type Event struct {
 	ID        uuid.UUID
 	ProjectID uuid.UUID
@@ -78,5 +79,6 @@ type WaitOutcome struct {
 
 type ProcessedEvents struct {
 	Events  int
+	Started int
 	Resumed int
 }

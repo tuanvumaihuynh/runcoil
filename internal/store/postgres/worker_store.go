@@ -47,6 +47,10 @@ func (s *Store) Register(ctx context.Context, keyHash []byte, session domain.Wor
 				return fmt.Errorf("task %q: %w", def.Name, err)
 			}
 
+			if err := s.syncTriggers(ctx, tx, key.ProjectID, id, def.Triggers); err != nil {
+				return fmt.Errorf("task %q: %w", def.Name, err)
+			}
+
 			taskIDs = append(taskIDs, id)
 		}
 
@@ -112,6 +116,26 @@ func (s *Store) syncSchedule(ctx context.Context, tx DB, projectID, taskID uuid.
 	})
 	if err != nil {
 		return fmt.Errorf("upsert schedule: %w", err)
+	}
+
+	return nil
+}
+
+// syncTriggers makes the Task's triggers exactly eventNames.
+func (s *Store) syncTriggers(ctx context.Context, tx DB, projectID, taskID uuid.UUID, eventNames []string) error {
+	ids := make([]uuid.UUID, len(eventNames))
+	for i := range ids {
+		ids[i] = uuid.NewV7()
+	}
+
+	err := s.queries.TaskTriggerSync(ctx, tx, gen.TaskTriggerSyncParams{
+		ProjectID:  projectID,
+		TaskID:     taskID,
+		EventNames: append([]string{}, eventNames...), // Never nil: a NULL array would remove no trigger.
+		Ids:        ids,
+	})
+	if err != nil {
+		return fmt.Errorf("sync triggers: %w", err)
 	}
 
 	return nil

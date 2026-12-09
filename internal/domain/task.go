@@ -34,6 +34,8 @@ type TaskDefinition struct {
 	Timeout *time.Duration
 	// Schedule makes a Run at each tick of its cron. Nil: the Task has no schedule.
 	Schedule *Schedule
+	// Triggers are the event names that each start a Run, with the Event's payload as input.
+	Triggers []string
 }
 
 // RetryPolicy says how often and how late a failed Step is tried again.

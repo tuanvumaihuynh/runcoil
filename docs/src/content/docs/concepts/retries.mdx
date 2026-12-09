@@ -2,7 +2,7 @@
 title: Retries
 description: A failed Step retries with a delay. The policy comes from the Step, then the Task, then the server default of 4 attempts with delays of 5s, 10s, and 30s.
 sidebar:
-  order: 3
+  order: 4
 ---
 
 When the function of a Step returns an error, the server tries the Step again after a delay. Each retry is a new attempt of the Run, which [replays](/concepts/steps/#replay) the Steps already done.
@@ -34,9 +34,7 @@ id, err := step.Do(ctx, "charge", pay, step.Retry(retry.Policy{MaxAttempts: 3}))
 - `MaxAttempts` counts every try, the first one included. The limit is 30.
 - `Delays` are the waits before each retry. The last delay repeats. The limit is 32 delays.
 
-:::note
-**A Task policy applies only to scheduled Runs today.** The server copies `runcoil.Retry` to a Run when a [schedule](/concepts/schedules/) or `Invoke` creates the Run, and `Invoke` is still to come.
-:::
+The server copies the policy of the Task to each Run when the Run starts, so a new policy applies to new Runs only.
 
 ## Growing delays
 
@@ -74,3 +72,4 @@ id, err := step.Do(ctx, "charge", func(ctx context.Context) (string, error) {
 - A Step output that JSON cannot encode.
 - A Step output over 1 MiB.
 - An error that the handler returns outside any Step. That error fails the Run at once.
+- An attempt that runs past the [timeout](/concepts/tasks-and-runs/#timeouts) of its Task. The Run fails with `timeout`.

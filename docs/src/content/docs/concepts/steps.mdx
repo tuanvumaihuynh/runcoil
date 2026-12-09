@@ -2,7 +2,7 @@
 title: Steps
 description: step.Do saves the result of a piece of work on the server. When a Run runs again, finished Steps return their saved result and do not run twice.
 sidebar:
-  order: 2
+  order: 3
 ---
 
 A Step is a piece of work whose result the server saves. When a Run runs again, each finished Step returns its saved result and its function is not called.
@@ -40,6 +40,20 @@ An ID, counter included, is at most 255 bytes. For a longer ID, `step.Do` return
 
 The output of a Step, as JSON, is at most 1 MiB. A larger output fails the Step at once, with the kind `output_too_large`, and is never tried again. The output of a Run has the same limit, and a larger one fails the Run. To pass more data, store it elsewhere and return its key.
 
+## Sleep
+
+`step.Sleep(ctx, id, d)` pauses the Run for `d`:
+
+```go
+if err := step.Sleep(ctx, "cool-off", 10*time.Minute); err != nil {
+	return err
+}
+```
+
+The attempt ends during the sleep, so the Run holds no worker slot, and its status stays `running`. After `d`, the Run runs again from its first line, the Steps before it return their saved results, and `step.Sleep` returns `nil` at once. A sleep is a Step, with an ID like any other.
+
+To pause until something happens instead of for a fixed time, wait for an [Event](/concepts/events/).
+
 ## Failed Steps
 
 A failed Step is tried again first, by its [retry policy](/concepts/retries/). When it has no tries left, `step.Do` returns a `*step.Error`. The handler can run another Step as a fallback, or return the error to fail the Run.
@@ -64,6 +78,8 @@ The SDK stops a handler by panicking inside `step.Do`, for example when a retry 
 
 A Step function must also return soon after its context is cancelled.
 
+Call `step.Sleep`, `step.WaitForEvent`, and `step.SendEvent` from the handler, never inside the function of a `step.Do`. Inside one, they return an error.
+
 ## Tests
 
-Outside a Run, `step.Do` calls `fn` and returns its result. A unit test can call the handler as a normal function.
+Outside a Run, `step.Do` calls `fn` and returns its result, `step.Sleep` returns at once, `step.WaitForEvent` returns `step.ErrWaitTimeout`, and `step.SendEvent` returns an error. A unit test can call the handler as a normal function.

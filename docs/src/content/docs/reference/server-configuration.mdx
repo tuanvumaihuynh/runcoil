@@ -25,7 +25,9 @@ The server does not read a `.env` file. A duration is a Go duration, such as `10
 | Flag | Environment variable | Default | Meaning |
 | --- | --- | --- | --- |
 | `--auto-migrate` | `AUTO_MIGRATE` | `false` | Apply the pending database migrations at boot |
-| `--api.port` | `API_PORT` | `8080` | Port of the API and the health checks, `/livez` and `/readyz` |
+| `--api.port` | `API_PORT` | `8080` | Port of the dashboard, its API, and the health checks, `/livez` and `/readyz` |
+| `--api.secure-cookie` | `API_SECURE_COOKIE` | `false` | Send the session cookie over HTTPS only. Turn it on when the dashboard is served over HTTPS |
+| `--api.swagger` | `API_SWAGGER` | `false` | Serve the API docs with Swagger UI at `/docs` |
 | `--log.level` | `LOG_LEVEL` | `info` | Lowest level written: `debug`, `info`, `warn`, or `error` |
 | `--log.format` | `LOG_FORMAT` | `text` | `text` for a terminal, `json` for production |
 
@@ -45,7 +47,7 @@ The server does not read a `.env` file. A duration is a Go duration, such as `10
 
 | Flag | Environment variable | Default | Meaning |
 | --- | --- | --- | --- |
-| `--dispatcher.port` | `DISPATCHER_PORT` | `7070` | Port that workers connect to |
+| `--dispatcher.port` | `DISPATCHER_PORT` | `7070` | Port of the worker protocol and the client API, over HTTP/2 |
 | `--dispatcher.claim-interval` | `DISPATCHER_CLAIM_INTERVAL` | `100ms` | How often the server claims queued Runs for the workers with free slots |
 | `--dispatcher.heartbeat-interval` | `DISPATCHER_HEARTBEAT_INTERVAL` | `10s` | How often a worker sends a heartbeat, and the server a keepalive |
 | `--dispatcher.worker-ttl` | `DISPATCHER_WORKER_TTL` | `30s` | With no heartbeat for longer than this, a worker session ends. Must be longer than the heartbeat interval |
@@ -64,8 +66,32 @@ The server does not read a `.env` file. A duration is a Go duration, such as `10
 | --- | --- | --- | --- |
 | `--scheduler.requeue-delayed-runs-interval` | `SCHEDULER_REQUEUE_DELAYED_RUNS_INTERVAL` | `100ms` | How often Runs whose wait is over, such as the delay before a retry, go back to the queue |
 | `--scheduler.start-deadline-check-interval` | `SCHEDULER_START_DEADLINE_CHECK_INTERVAL` | `1s` | How often the server fails queued Runs that did not start before their start deadline |
+| `--scheduler.dead-worker-check-interval` | `SCHEDULER_DEAD_WORKER_CHECK_INTERVAL` | `5s` | How often worker sessions with no heartbeat for longer than `dispatcher.worker-ttl` end, and their Runs go back to the queue |
 | `--scheduler.schedule-check-interval` | `SCHEDULER_SCHEDULE_CHECK_INTERVAL` | `1s` | How often schedules whose tick has come make their Runs. A cron with seconds fires no more often than this |
-| `--scheduler.event-process-interval` | `SCHEDULER_EVENT_PROCESS_INTERVAL` | `100ms` | How often sent Events resume the Runs waiting for them, and waits past their timeout resume |
+| `--scheduler.timeout-check-interval` | `SCHEDULER_TIMEOUT_CHECK_INTERVAL` | `1s` | How often attempts past the timeout of their Task are cancelled, and cancels with no answer within `run.cancel-grace` end their Runs |
+| `--scheduler.event-process-interval` | `SCHEDULER_EVENT_PROCESS_INTERVAL` | `100ms` | How often sent Events start the Runs of their triggers and resume the Runs waiting for them, and waits past their timeout resume |
+
+### Runs
+
+| Flag | Environment variable | Default | Meaning |
+| --- | --- | --- | --- |
+| `--run.cancel-grace` | `RUN_CANCEL_GRACE` | `30s` | How long a worker has to stop a handler cancelled for its timeout before the server fails the Run itself |
+| `--run.max-lost-attempts` | `RUN_MAX_LOST_ATTEMPTS` | `5` | How often a Run may lose its worker before the Run fails with `attempt_lost` |
+
+### Idempotency
+
+| Flag | Environment variable | Default | Meaning |
+| --- | --- | --- | --- |
+| `--idempotency.window` | `IDEMPOTENCY_WINDOW` | `24h` | How long an idempotency key of `Invoke` or `SendEvent` returns the Run or the Event that it made |
+
+### Dashboard users
+
+| Flag | Environment variable | Default | Meaning |
+| --- | --- | --- | --- |
+| `--bootstrap.admin-username` | `BOOTSTRAP_ADMIN_USERNAME` | `admin` | Username of the first server admin, created at boot while no user exists |
+| `--bootstrap.admin-password` | `BOOTSTRAP_ADMIN_PASSWORD` | `admin` | Password of the first server admin, created at boot while no user exists |
+| `--session.max-lifetime` | `SESSION_MAX_LIFETIME` | `720h` | Longest time a dashboard session lasts |
+| `--session.max-inactive` | `SESSION_MAX_INACTIVE` | `168h` | Time without activity after which a dashboard session ends |
 
 ## Example file
 

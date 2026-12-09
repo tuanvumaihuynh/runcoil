@@ -20,7 +20,7 @@ api:
 
 dispatcher:
   port: 7070
-  claim_interval: 1s
+  claim_interval: 100ms
   heartbeat_interval: 10s
   worker_ttl: 30s
 
@@ -30,7 +30,7 @@ retry:
   jitter: 0.2
 
 scheduler:
-  requeue_delayed_runs_interval: 1s
+  requeue_delayed_runs_interval: 100ms
   start_deadline_check_interval: 1s
   dead_worker_check_interval: 5s
   schedule_check_interval: 1s

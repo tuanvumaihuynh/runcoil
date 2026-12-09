@@ -132,6 +132,9 @@ func runToResponse(run domain.RunDetail) gen.Run {
 			RetryStepId:     run.Waiting.RetryStepID,
 			RetryCount:      int32(run.Waiting.RetryCount), //nolint:gosec // A smallint in storage.
 			StartDeadlineAt: run.Waiting.StartDeadlineAt,
+			StepId:          run.Waiting.StepID,
+			EventName:       run.Waiting.EventName,
+			EventKey:        run.Waiting.EventKey,
 		}
 	}
 
@@ -141,8 +144,11 @@ func runToResponse(run domain.RunDetail) gen.Run {
 
 	for _, step := range run.Steps {
 		status := gen.StepStatusSucceeded
-		if step.Failure != nil {
+		switch {
+		case step.Failure != nil:
 			status = gen.StepStatusFailed
+		case step.TimedOut:
+			status = gen.StepStatusTimedOut
 		}
 
 		res.Steps = append(res.Steps, gen.Step{
@@ -153,6 +159,7 @@ func runToResponse(run domain.RunDetail) gen.Run {
 			Error:      failureToResponse(step.Failure),
 			TryCount:   int32(step.TryCount), //nolint:gosec // At most domain.MaxRetryAttempts.
 			RecordedAt: step.RecordedAt,
+			WakeAt:     step.WakeAt,
 		})
 	}
 

@@ -81,9 +81,11 @@ func TestInvokeTaskRefused(t *testing.T) {
 	tests := []struct {
 		name     string
 		input    string
+		key      *string
 		storeErr error
 		wantCode apperr.Code
 	}{
+		{name: "a NUL in the idempotency key", key: new("\x00"), wantCode: apperr.CodeInvalidRequest},
 		{name: "input that is not JSON", input: `{"orderId":`, wantCode: apperr.CodeInvalidRequest},
 		{name: "input over the limit", input: `"` + strings.Repeat("a", domain.MaxInputBytes) + `"`, wantCode: apperr.CodeInputTooLarge},
 		{name: "an unknown task", storeErr: domain.ErrTaskNotFound, wantCode: apperr.CodeTaskNotFound},
@@ -94,9 +96,10 @@ func TestInvokeTaskRefused(t *testing.T) {
 			runStore := &fakeInvokeStore{err: tt.storeErr}
 
 			_, err := New(Config{}, runStore).InvokeTask(context.Background(), services.InvokeTaskParams{
-				App:   "shop",
-				Task:  "charge",
-				Input: []byte(tt.input),
+				App:            "shop",
+				Task:           "charge",
+				Input:          []byte(tt.input),
+				IdempotencyKey: tt.key,
 			})
 
 			var appErr *apperr.Error

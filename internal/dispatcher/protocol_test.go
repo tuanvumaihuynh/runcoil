@@ -368,7 +368,7 @@ func newRegisterService(t *testing.T, workerStore store.WorkerStore, apiKeyStore
 	t.Helper()
 
 	cfg := Config{Port: 7070, ClaimInterval: time.Hour, HeartbeatInterval: time.Hour, WorkerTTL: 2 * time.Hour, MaxLostAttempts: 5}
-	return New(cfg, slog.New(slog.DiscardHandler), workerStore, nil, apiKeyStore, nil, nil)
+	return New(cfg, slog.New(slog.DiscardHandler), workerStore, nil, apiKeyStore, nil, nil, nil)
 }
 
 func TestRegisterRecordsTheKeyUseAtTheNextFlush(t *testing.T) {

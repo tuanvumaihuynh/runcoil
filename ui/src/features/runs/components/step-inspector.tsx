@@ -6,8 +6,14 @@ import { JsonView, TextView } from "@/components/json-view";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { StatusLabel } from "@/features/runs/components/run-status";
 import { TriesChip } from "@/features/runs/components/run-steps";
-import { offsetFrom, runOrigin, timeOfDay } from "@/features/runs/run-view";
-import { stepStatusLabels, stepStatusTones } from "@/features/runs/status";
+import {
+  offsetFrom,
+  runOrigin,
+  stepKindLabels,
+  stepState,
+  timeOfDay,
+  wakeText,
+} from "@/features/runs/run-view";
 import { delaysText, maxAttemptsText } from "@/features/tasks/retry-text";
 import { formatDateTime, formatDuration } from "@/lib/format";
 import { shortId } from "@/lib/short-id";
@@ -27,22 +33,23 @@ export function StepInspector({ run, step }: StepInspectorProps) {
   // Without a Step there is no Step tab, so a choice made on it falls back to the input.
   const active = tab === "step" && step === undefined ? "input" : tab;
   const hasOutput = run.output !== undefined;
+  const state = step === undefined ? undefined : stepState(run, step);
 
   return (
     <div className="flex flex-col">
-      {step !== undefined && (
+      {step !== undefined && state !== undefined && (
         <div className="flex flex-col gap-4 border-b p-4">
           <div className="flex items-center justify-between gap-2">
             <h2 className="font-mono text-base font-medium break-all">{step.id}</h2>
-            {step.tryCount > 1 && <TriesChip step={step} />}
+            {step.kind === "do" && step.tryCount > 1 && <TriesChip step={step} />}
           </div>
-          <FactGrid columns={3}>
+          <FactGrid columns={2}>
             <Fact label="Status">
               <StatusLabel
-                tone={stepStatusTones[step.status]}
+                tone={state.tone}
                 className={step.status === "failed" ? "text-status-failed" : undefined}
               >
-                {stepStatusLabels[step.status]}
+                {state.label}
               </StatusLabel>
             </Fact>
             <Fact label="Recorded">
@@ -50,7 +57,7 @@ export function StepInspector({ run, step }: StepInspectorProps) {
               {timeOfDay(step.recordedAt)})
             </Fact>
             <Fact label="Kind">
-              <span className="font-mono">step.Do</span>
+              <span className="font-mono">{stepKindLabels[step.kind]}</span>
             </Fact>
           </FactGrid>
         </div>
@@ -62,7 +69,7 @@ export function StepInspector({ run, step }: StepInspectorProps) {
         >
           {step !== undefined && (
             <TabsTrigger value="step" className="flex-none">
-              {step.status === "failed" ? "Error" : "Output"}
+              {step.status === "failed" ? "Error" : step.kind === "sleep" ? "Sleep" : "Output"}
             </TabsTrigger>
           )}
           <TabsTrigger value="input" className="flex-none">
@@ -79,7 +86,7 @@ export function StepInspector({ run, step }: StepInspectorProps) {
         </TabsList>
         {step !== undefined && (
           <TabsContent value="step" className="p-4">
-            <StepResult step={step} />
+            <StepResult run={run} step={step} />
           </TabsContent>
         )}
         <TabsContent value="input" className="p-4">
@@ -102,13 +109,35 @@ export function StepInspector({ run, step }: StepInspectorProps) {
   );
 }
 
-function StepResult({ step }: { step: Step }) {
+function StepResult({ run, step }: { run: Run; step: Step }) {
   if (step.error !== undefined) {
     return (
       <TextView
         text={`${step.error.code}: ${step.error.message}`}
         className="border border-status-failed/30 bg-status-failed-tint text-status-failed"
       />
+    );
+  }
+
+  if (step.kind === "sleep" && step.wakeAt !== undefined) {
+    return (
+      <p className="text-sm">
+        {wakeText(run, step)} {formatDateTime(step.wakeAt)}
+      </p>
+    );
+  }
+
+  if (step.status === "timed_out") {
+    return <p className="text-sm text-status-warning">Timed out, no Event</p>;
+  }
+
+  if (step.kind === "send" && typeof step.output === "string") {
+    return (
+      <FactGrid columns={1}>
+        <Fact label="Event ID">
+          <span className="font-mono text-xs break-all">{step.output}</span>
+        </Fact>
+      </FactGrid>
     );
   }
 

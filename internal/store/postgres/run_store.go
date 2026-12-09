@@ -542,7 +542,13 @@ func (s *Store) InvokeTask(ctx context.Context, params store.InvokeTaskParams) (
 	var runID uuid.UUID
 	err := s.db.WithTx(ctx, func(tx DB) error {
 		if params.IdempotencyKey != nil {
-			heldBy, claimed, err := s.claimIdempotencyKey(ctx, tx, params)
+			heldBy, claimed, err := s.claimIdempotencyKey(ctx, tx, idempotencyClaim{
+				ProjectID: params.ProjectID,
+				Scope:     idempotencyScopeInvoke,
+				Key:       *params.IdempotencyKey,
+				TargetID:  params.ID,
+				TTL:       params.KeyTTL,
+			})
 			if err != nil {
 				return err
 			}
@@ -585,18 +591,26 @@ func (s *Store) InvokeTask(ctx context.Context, params store.InvokeTaskParams) (
 	return runID, nil
 }
 
-// claimIdempotencyKey claims the key of an Invoke for the Run params.ID. When another call
-// holds the key, it returns that call's Run and claimed false.
-func (s *Store) claimIdempotencyKey(ctx context.Context, tx DB, params store.InvokeTaskParams) (uuid.UUID, bool, error) {
+type idempotencyClaim struct {
+	ProjectID uuid.UUID
+	Scope     string
+	Key       string
+	TargetID  uuid.UUID
+	TTL       time.Duration
+}
+
+// claimIdempotencyKey claims the key for TargetID. When another call holds the key, it
+// returns that call's target and claimed false.
+func (s *Store) claimIdempotencyKey(ctx context.Context, tx DB, claim idempotencyClaim) (uuid.UUID, bool, error) {
 	_, err := s.queries.IdempotencyKeyClaim(ctx, tx, gen.IdempotencyKeyClaimParams{
-		ProjectID: params.ProjectID,
-		Scope:     idempotencyScopeInvoke,
-		Key:       *params.IdempotencyKey,
-		TargetID:  params.ID,
-		ExpiresIn: interval(&params.KeyTTL),
+		ProjectID: claim.ProjectID,
+		Scope:     claim.Scope,
+		Key:       claim.Key,
+		TargetID:  claim.TargetID,
+		ExpiresIn: interval(&claim.TTL),
 	})
 	if err == nil {
-		return params.ID, true, nil
+		return claim.TargetID, true, nil
 	}
 
 	if !isNoRowsError(err) {
@@ -604,9 +618,9 @@ func (s *Store) claimIdempotencyKey(ctx context.Context, tx DB, params store.Inv
 	}
 
 	heldBy, err := s.queries.IdempotencyKeyGet(ctx, tx, gen.IdempotencyKeyGetParams{
-		ProjectID: params.ProjectID,
-		Scope:     idempotencyScopeInvoke,
-		Key:       *params.IdempotencyKey,
+		ProjectID: claim.ProjectID,
+		Scope:     claim.Scope,
+		Key:       claim.Key,
 	})
 	if err != nil {
 		return uuid.Nil(), false, fmt.Errorf("get idempotency key: %w", err)

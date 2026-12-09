@@ -73,6 +73,25 @@ func TestStepRecordToProto(t *testing.T) {
 	assert.Equal(t, runcoilv1.Failure_CODE_OUTPUT_TOO_LARGE, tooLarge.GetFailure().GetCode())
 }
 
+func TestStepRecordToProtoOfTheNewKinds(t *testing.T) {
+	wakeAt := time.Date(2026, 12, 9, 8, 0, 0, 0, time.UTC)
+	slept := stepRecordToProto(domain.StepRecord{StepID: "cool-off", Kind: domain.StepKindSleep, WakeAt: &wakeAt})
+	assert.Equal(t, runcoilv1.StepRecord_KIND_SLEEP, slept.GetKind())
+	assert.Equal(t, wakeAt, slept.GetWakeAt().AsTime())
+	assert.Nil(t, slept.GetResult())
+
+	timedOut := stepRecordToProto(domain.StepRecord{StepID: "settled", Kind: domain.StepKindWait, TimedOut: true})
+	assert.True(t, timedOut.GetTimedOut())
+	assert.Nil(t, timedOut.GetResult())
+
+	waited := stepRecordToProto(domain.StepRecord{StepID: "settled", Kind: domain.StepKindWait, Output: []byte(`{"bankRef":"BR-7"}`)})
+	assert.Equal(t, runcoilv1.StepRecord_KIND_WAIT, waited.GetKind())
+	assert.Equal(t, []byte(`{"bankRef":"BR-7"}`), waited.GetOutput())
+
+	sent := stepRecordToProto(domain.StepRecord{StepID: "paid", Kind: domain.StepKindSend, Output: []byte(`"019a"`)})
+	assert.Equal(t, runcoilv1.StepRecord_KIND_SEND, sent.GetKind())
+}
+
 func TestStreamMessageToProto(t *testing.T) {
 	lease := domain.Lease{RunID: uuid.New(), Epoch: 7}
 

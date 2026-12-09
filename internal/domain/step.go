@@ -13,7 +13,10 @@ type StepKind string
 
 // The kinds of Step.
 const (
-	StepKindDo StepKind = "do"
+	StepKindDo    StepKind = "do"
+	StepKindSleep StepKind = "sleep"
+	StepKindWait  StepKind = "wait"
+	StepKindSend  StepKind = "send"
 )
 
 // StepStatus says whether a Step succeeded or failed.
@@ -23,14 +26,17 @@ type StepStatus string
 const (
 	StepStatusSucceeded StepStatus = "succeeded"
 	StepStatusFailed    StepStatus = "failed"
+	StepStatusTimedOut  StepStatus = "timed_out"
 )
 
 // StepRecord is the stored result of one Step. Failure is set when the Step failed for good.
 type StepRecord struct {
-	StepID  string
-	Kind    StepKind
-	Output  []byte
-	Failure *Failure
+	StepID   string
+	Kind     StepKind
+	Output   []byte
+	Failure  *Failure
+	WakeAt   *time.Time
+	TimedOut bool
 }
 
 // StepOutcome is one try of a Step as the worker reports it: an output, or a failure.

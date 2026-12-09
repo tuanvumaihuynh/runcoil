@@ -120,19 +120,23 @@ ORDER BY r.id DESC
 LIMIT @page_limit::integer;
 
 -- name: RunGetWithAttempt :one
--- One statement, so the Run is seen in at most one of run_queue, run_delayed and
--- run_leases.
+-- One statement, so the Run is seen in at most one of run_queue, run_delayed, run_waits
+-- and run_leases.
 SELECT r.id, r.status, r.task_id, t.app AS task_app, t.name AS task_name, r.input, r.config,
        r.output, r.error_code, r.error_message, r.created_at, r.started_at, r.ended_at,
        q.ready_at AS queue_ready_at, q.retry_step_id AS queue_retry_step_id,
        q.retry_count AS queue_retry_count, q.start_deadline_at AS queue_start_deadline_at,
        d.ready_at AS delayed_ready_at, d.retry_step_id AS delayed_retry_step_id,
        d.retry_count AS delayed_retry_count, d.start_deadline_at AS delayed_start_deadline_at,
+       d.sleep_step_id AS delayed_sleep_step_id,
+       w.step_id AS wait_step_id, w.event_name AS wait_event_name, w.event_key AS wait_event_key,
+       w.deadline_at AS wait_deadline_at,
        l.worker_id AS lease_worker_id, l.started_at AS lease_started_at
 FROM runs r
 JOIN tasks t ON t.id = r.task_id
 LEFT JOIN run_queue q ON q.run_id = r.id
 LEFT JOIN run_delayed d ON d.run_id = r.id
+LEFT JOIN run_waits w ON w.run_id = r.id
 LEFT JOIN run_leases l ON l.run_id = r.id
 WHERE r.project_id = @project_id::uuid
   AND r.id = @id::uuid;

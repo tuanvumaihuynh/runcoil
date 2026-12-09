@@ -10,9 +10,9 @@ import {
 } from "@/components/ui/table";
 import { StatusDot, statusTextClass } from "@/features/runs/components/run-status";
 import { countdown } from "@/features/runs/lifecycle";
-import { axisLength, offsetFrom, runOrigin } from "@/features/runs/run-view";
+import { axisLength, offsetFrom, runOrigin, sleepingStepId } from "@/features/runs/run-view";
 import type { PendingRow } from "@/features/runs/run-view";
-import { stepStatusTones } from "@/features/runs/status";
+import { stepStatusLabels, stepStatusTones } from "@/features/runs/status";
 import type { StatusTone } from "@/features/runs/status";
 import { formatDuration } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -54,6 +54,9 @@ export function RunSteps({ run, pending, now, selectedId, onSelect }: RunStepsPr
   const origin = runOrigin(run);
   const total = axisLength(run, pending, now);
   const percent = (at: string) => `${Math.min(100, (offsetFrom(origin, at) / total) * 100)}%`;
+  const sleeping = sleepingStepId(run);
+  const recorded = run.steps.filter((step) => step.id !== sleeping);
+  const asleep = run.steps.find((step) => step.id === sleeping);
 
   return (
     <Table>
@@ -75,7 +78,7 @@ export function RunSteps({ run, pending, now, selectedId, onSelect }: RunStepsPr
         </TableRow>
       </TableHeader>
       <TableBody>
-        {run.steps.map((step, index) => (
+        {recorded.map((step, index) => (
           <StepRow
             key={step.id}
             step={step}
@@ -89,9 +92,11 @@ export function RunSteps({ run, pending, now, selectedId, onSelect }: RunStepsPr
         {pending !== undefined && (
           <PendingStepRow
             pending={pending}
-            index={run.steps.length + 1}
+            index={recorded.length + 1}
             left={percent(pending.at)}
             now={now}
+            selected={asleep !== undefined && asleep.id === selectedId}
+            onSelect={asleep === undefined ? undefined : () => onSelect(asleep.id)}
           />
         )}
       </TableBody>
@@ -117,6 +122,7 @@ type StepRowProps = {
 function StepRow({ step, index, selected, left, offset, onSelect }: StepRowProps) {
   const failed = step.status === "failed";
   const tone = stepStatusTones[step.status];
+  const retried = step.kind === "do" && step.tryCount > 1;
 
   return (
     <TableRow
@@ -149,10 +155,10 @@ function StepRow({ step, index, selected, left, offset, onSelect }: StepRowProps
               {step.id}
             </button>
           </span>
-          {(failed || step.tryCount > 1) && (
+          {(step.status !== "succeeded" || retried) && (
             <span className="flex items-center gap-1.5 pl-4 text-xs text-muted-foreground">
-              {step.tryCount > 1 && <TriesChip step={step} />}
-              {failed && <span>Failed</span>}
+              {retried && <TriesChip step={step} />}
+              {step.status !== "succeeded" && <span>{stepStatusLabels[step.status]}</span>}
             </span>
           )}
         </div>
@@ -172,13 +178,25 @@ type PendingStepRowProps = {
   index: number;
   left: string;
   now: Date;
+  selected: boolean;
+  onSelect?: () => void;
 };
 
-function PendingStepRow({ pending, index, left, now }: PendingStepRowProps) {
-  const due = pending.title === "Retrying" ? countdown(pending.at, now) : "";
+function PendingStepRow({ pending, index, left, now, selected, onSelect }: PendingStepRowProps) {
+  const due =
+    pending.title === "Retrying" || pending.title === "Sleeping" ? countdown(pending.at, now) : "";
+  const name = pending.stepId ?? pending.title;
 
   return (
-    <TableRow className={cn("bg-status-warning-tint hover:bg-status-warning-tint", accent.pending)}>
+    <TableRow
+      data-state={selected ? "selected" : undefined}
+      onClick={onSelect}
+      className={cn(
+        "bg-status-warning-tint hover:bg-status-warning-tint data-[state=selected]:bg-status-warning-tint",
+        onSelect !== undefined && "cursor-pointer",
+        accent.pending,
+      )}
+    >
       <TableCell className="pl-3 text-muted-foreground tabular-nums">{index}</TableCell>
       <TableCell>
         <div className="flex flex-col gap-1 text-status-warning">
@@ -187,16 +205,30 @@ function PendingStepRow({ pending, index, left, now }: PendingStepRowProps) {
               aria-hidden
               className="inline-block size-2 shrink-0 rounded-full border border-dashed border-status-warning"
             />
-            <span className={cn(pending.stepId !== undefined && "font-mono text-[13px]")}>
-              {pending.stepId ?? pending.title}
-            </span>
+            {onSelect === undefined ? (
+              <span className={cn(pending.stepId !== undefined && "font-mono text-[13px]")}>
+                {name}
+              </span>
+            ) : (
+              <button
+                type="button"
+                aria-pressed={selected}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onSelect();
+                }}
+                className="rounded-sm font-mono text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+              >
+                {name}
+              </button>
+            )}
           </span>
           {pending.stepId !== undefined && (
             <span className="flex flex-wrap items-center gap-1.5 pl-4 text-xs">
               {pending.detail !== undefined && (
                 <Badge
                   variant="outline"
-                  className="h-4 rounded border-status-warning-border px-1.5 text-[11px] font-normal text-status-warning"
+                  className="h-auto min-h-4 shrink justify-start rounded border-status-warning-border px-1.5 text-[11px] font-normal wrap-anywhere whitespace-normal text-status-warning"
                 >
                   {pending.detail}
                 </Badge>

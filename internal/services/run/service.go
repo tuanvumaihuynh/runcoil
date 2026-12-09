@@ -17,6 +17,8 @@ var (
 	ErrInvalidPageToken = apperr.Invalid(apperr.CodeInvalidRequest, "page token is not valid").WithDetail("field", "pageToken")
 	ErrTaskNotFound     = apperr.NotFound(apperr.CodeTaskNotFound, "task not found")
 	ErrInputNotJSON     = apperr.Invalid(apperr.CodeInvalidRequest, "input is not JSON").WithDetail("field", "input")
+	ErrKeyHasNUL        = apperr.Invalid(apperr.CodeInvalidRequest, "idempotency key must not contain a NUL byte").
+				WithDetail("field", "idempotencyKey")
 )
 
 // Config is the configuration of the run service.
@@ -26,7 +28,7 @@ type Config struct {
 
 // RegisterFlags declares every key with its default and help text.
 func (c *Config) RegisterFlags(fs *pflag.FlagSet) {
-	fs.DurationVar(&c.IdempotencyWindow, "idempotency.window", 24*time.Hour, "How long an idempotency key of Invoke returns the Run it made.")
+	fs.DurationVar(&c.IdempotencyWindow, "idempotency.window", 24*time.Hour, "How long an idempotency key of Invoke or SendEvent returns the Run or Event it made.")
 }
 
 // Validate checks the configuration.

@@ -134,9 +134,14 @@ tasks:
       - '{{.GOOSE}} create {{.CLI_ARGS}} sql'
 
   test:
-    desc: Run the tests with the race detector
+    desc: Run the tests with the race detector, without the integration tests
     cmds:
-      - go test -race ./...
+      - go test -race -short ./...
+
+  test-integration:
+    desc: Run the integration tests against the PostgreSQL at DATABASE_URL
+    cmds:
+      - go test -race -count=1 -run '^TestIntegration' ./...
 
   lint:
     desc: Run golangci-lint

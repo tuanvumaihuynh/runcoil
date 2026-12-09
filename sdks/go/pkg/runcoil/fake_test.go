@@ -47,6 +47,9 @@ type fakeServer struct {
 	listens    []*runcoilv1.ListenRequest
 	listenAuth []string
 	steps      []*runcoilv1.CompleteStepRequest
+	sleeps     []*runcoilv1.SleepRequest
+	waits      []*runcoilv1.WaitForEventRequest
+	sends      []*runcoilv1.WorkerServiceSendEventRequest
 	runs       []*runcoilv1.CompleteRunRequest
 	heartbeats int
 	// deregisters is the reason of each Deregister, and runsAtDeregister how many Runs
@@ -65,6 +68,7 @@ type fakeServer struct {
 	hbInterval time.Duration
 
 	completed chan *runcoilv1.CompleteRunRequest
+	suspended chan string
 }
 
 // fakeStream is what the fake does with one Listen.
@@ -84,6 +88,7 @@ func newFakeServer(t *testing.T) (*fakeServer, string) {
 		t:          t,
 		streams:    make(chan *fakeStream, 8),
 		completed:  make(chan *runcoilv1.CompleteRunRequest, 8),
+		suspended:  make(chan string, 8),
 		hbInterval: time.Hour,
 	}
 
@@ -277,6 +282,25 @@ func (f *fakeServer) noRun(t *testing.T) {
 	}
 }
 
+// attemptEnded waits until the worker no longer holds the Run's attempt, then checks
+// that the attempt sent no CompleteRun.
+func (f *fakeServer) attemptEnded(t *testing.T, w *Worker, runID string) {
+	t.Helper()
+
+	require.Eventually(t, func() bool {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+
+		_, held := w.attempts[runID]
+		return !held
+	}, 5*time.Second, 5*time.Millisecond, "the attempt did not end")
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	require.Empty(t, f.runs, "a suspended attempt sent CompleteRun")
+}
+
 func assignMsg(runID string, epoch int64, task, input string, steps ...*runcoilv1.StepRecord) *runcoilv1.ListenResponse {
 	return &runcoilv1.ListenResponse{Kind: &runcoilv1.ListenResponse_Assign{Assign: &runcoilv1.Assign{
 		Lease:    &runcoilv1.Lease{RunId: runID, Epoch: epoch},
@@ -341,4 +365,53 @@ func (f *fakeServer) sentRuns() []*runcoilv1.CompleteRunRequest {
 	defer f.mu.Unlock()
 
 	return append([]*runcoilv1.CompleteRunRequest(nil), f.runs...)
+}
+
+func (f *fakeServer) Sleep(_ context.Context, req *runcoilv1.SleepRequest) (*runcoilv1.SleepResponse, error) {
+	f.mu.Lock()
+	f.sleeps = append(f.sleeps, req)
+	f.mu.Unlock()
+
+	f.suspended <- req.GetStepId()
+
+	return &runcoilv1.SleepResponse{}, nil
+}
+
+func (f *fakeServer) WaitForEvent(_ context.Context, req *runcoilv1.WaitForEventRequest) (*runcoilv1.WaitForEventResponse, error) {
+	f.mu.Lock()
+	f.waits = append(f.waits, req)
+	f.mu.Unlock()
+
+	f.suspended <- req.GetStepId()
+
+	return &runcoilv1.WaitForEventResponse{}, nil
+}
+
+func (f *fakeServer) SendEvent(
+	_ context.Context,
+	req *runcoilv1.WorkerServiceSendEventRequest,
+) (*runcoilv1.WorkerServiceSendEventResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.sends = append(f.sends, req)
+
+	return &runcoilv1.WorkerServiceSendEventResponse{Record: &runcoilv1.StepRecord{
+		StepId: req.GetStepId(),
+		Kind:   runcoilv1.StepRecord_KIND_SEND,
+		Result: &runcoilv1.StepRecord_Output{Output: []byte(`"event-1"`)},
+	}}, nil
+}
+
+// waitSuspend waits for a Sleep or a WaitForEvent and returns its Step ID.
+func (f *fakeServer) waitSuspend(t *testing.T) string {
+	t.Helper()
+
+	select {
+	case id := <-f.suspended:
+		return id
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "no sleep or wait")
+		return ""
+	}
 }

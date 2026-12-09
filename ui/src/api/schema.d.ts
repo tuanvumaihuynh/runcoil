@@ -527,7 +527,7 @@ export interface components {
             steps: components["schemas"]["Step"][];
         };
         /**
-         * @description Where a Run is in its life. queued, never started; running, started and not ended, including while it waits to retry a Step; succeeded and failed, ended.
+         * @description Where a Run is in its life. queued, never started; running, started and not ended, including while it waits to retry a Step, sleeps or waits for an Event; succeeded and failed, ended.
          * @example running
          * @enum {string}
          */
@@ -643,14 +643,14 @@ export interface components {
         /** @description What a Run that is not running waits for. */
         RunWaiting: {
             /**
-             * @description worker, the Run is ready and waits for a worker to claim it; retry, it waits until it may try a failed Step again.
+             * @description worker, the Run is ready and waits for a worker to claim it; retry, it waits until it may try a failed Step again; sleep, it sleeps on stepId; event, it waits on stepId for an Event.
              * @example retry
              * @enum {string}
              */
-            reason: "worker" | "retry";
+            reason: "worker" | "retry" | "sleep" | "event";
             /**
              * Format: date-time
-             * @description When the Run became ready, or for retry, when it becomes ready.
+             * @description When the Run became ready; for retry and sleep, when it becomes ready; for event, when its wait times out.
              * @example 2026-11-16T08:00:04Z
              */
             readyAt: string;
@@ -671,6 +671,21 @@ export interface components {
              * @example 2026-11-16T08:05:00Z
              */
             startDeadlineAt?: string;
+            /**
+             * @description The Step the Run sleeps or waits on. Present for sleep and event.
+             * @example settled
+             */
+            stepId?: string;
+            /**
+             * @description The name of the Event the Run waits for. Present for event.
+             * @example payment.settled
+             */
+            eventName?: string;
+            /**
+             * @description The key of the Event the Run waits for. Present for event.
+             * @example 42
+             */
+            eventKey?: string;
         };
         /** @description The attempt a worker is running now. */
         RunAttempt: {
@@ -695,19 +710,19 @@ export interface components {
              */
             id: string;
             /**
-             * @description What the Step records. do, the result of a function.
+             * @description What the Step records. do, the result of a function; sleep, a pause; wait, an Event the Run waited for; send, an Event the Run sent.
              * @example do
              * @enum {string}
              */
-            kind: "do";
+            kind: "do" | "sleep" | "wait" | "send";
             /**
-             * @description Whether the Step succeeded or failed for good.
+             * @description Whether the Step succeeded or failed for good; timed_out for a wait that got no Event.
              * @example succeeded
              * @enum {string}
              */
-            status: "succeeded" | "failed";
+            status: "succeeded" | "failed" | "timed_out";
             /**
-             * @description What the Step returned, as JSON. Absent when it failed.
+             * @description What the Step returned, the Event a wait got, or the ID of the Event a send stored, as JSON. Absent when it failed.
              * @example {
              *       "orders": 142
              *     }
@@ -733,6 +748,12 @@ export interface components {
              * @example 2026-11-16T08:00:02Z
              */
             recordedAt: string;
+            /**
+             * Format: date-time
+             * @description When a sleep ends. Present for sleep.
+             * @example 2026-11-16T08:10:02Z
+             */
+            wakeAt?: string;
         };
         /** @description A page of Tasks, oldest first. */
         TaskList: {

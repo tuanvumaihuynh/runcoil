@@ -31,6 +31,20 @@ type Dispatcher struct {
 	StoppedAt   *time.Time
 }
 
+type Event struct {
+	ID        uuid.UUID
+	CreatedAt time.Time
+	ProjectID uuid.UUID
+	Name      string
+	Key       *string
+	Payload   []byte
+}
+
+type EventInbox struct {
+	EventID   uuid.UUID
+	ProjectID uuid.UUID
+}
+
 type IdempotencyKey struct {
 	ProjectID uuid.UUID
 	Scope     string
@@ -76,6 +90,7 @@ type RunDelayed struct {
 	RetryCount      int16
 	LostCount       int16
 	StartDeadlineAt *time.Time
+	SleepStepID     *string
 }
 
 type RunLease struct {
@@ -102,6 +117,18 @@ type RunQueue struct {
 	RetryCount      int16
 	LostCount       int16
 	StartDeadlineAt *time.Time
+}
+
+type RunWait struct {
+	RunID      uuid.UUID
+	ProjectID  uuid.UUID
+	TaskID     uuid.UUID
+	StepID     string
+	EventName  string
+	EventKey   string
+	Since      time.Time
+	DeadlineAt time.Time
+	LostCount  int16
 }
 
 type Schedule struct {
@@ -134,6 +161,7 @@ type Step struct {
 	ErrorMessage *string
 	TryCount     int32
 	CreatedAt    time.Time
+	WakeAt       *time.Time
 }
 
 type Task struct {

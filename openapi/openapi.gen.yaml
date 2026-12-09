@@ -696,7 +696,7 @@ components:
         - steps
     RunStatus:
       type: string
-      description: Where a Run is in its life. queued, never started; running, started and not ended, including while it waits to retry a Step; succeeded and failed, ended.
+      description: Where a Run is in its life. queued, never started; running, started and not ended, including while it waits to retry a Step, sleeps or waits for an Event; succeeded and failed, ended.
       example: running
       enum:
         - queued
@@ -838,16 +838,18 @@ components:
       properties:
         reason:
           type: string
-          description: worker, the Run is ready and waits for a worker to claim it; retry, it waits until it may try a failed Step again.
+          description: worker, the Run is ready and waits for a worker to claim it; retry, it waits until it may try a failed Step again; sleep, it sleeps on stepId; event, it waits on stepId for an Event.
           enum:
             - worker
             - retry
+            - sleep
+            - event
           example: retry
           x-order: 1
         readyAt:
           type: string
           format: date-time
-          description: When the Run became ready, or for retry, when it becomes ready.
+          description: When the Run became ready; for retry and sleep, when it becomes ready; for event, when its wait times out.
           example: "2026-11-16T08:00:04Z"
           x-order: 2
         retryStepId:
@@ -867,6 +869,21 @@ components:
           description: When the Run fails if no worker has started it. Absent when it has no start deadline.
           example: "2026-11-16T08:05:00Z"
           x-order: 5
+        stepId:
+          type: string
+          description: The Step the Run sleeps or waits on. Present for sleep and event.
+          example: settled
+          x-order: 6
+        eventName:
+          type: string
+          description: The name of the Event the Run waits for. Present for event.
+          example: payment.settled
+          x-order: 7
+        eventKey:
+          type: string
+          description: The key of the Event the Run waits for. Present for event.
+          example: "42"
+          x-order: 8
       required:
         - reason
         - readyAt
@@ -903,21 +920,25 @@ components:
           x-order: 1
         kind:
           type: string
-          description: What the Step records. do, the result of a function.
+          description: What the Step records. do, the result of a function; sleep, a pause; wait, an Event the Run waited for; send, an Event the Run sent.
           enum:
             - do
+            - sleep
+            - wait
+            - send
           example: do
           x-order: 2
         status:
           type: string
-          description: Whether the Step succeeded or failed for good.
+          description: Whether the Step succeeded or failed for good; timed_out for a wait that got no Event.
           enum:
             - succeeded
             - failed
+            - timed_out
           example: succeeded
           x-order: 3
         output:
-          description: What the Step returned, as JSON. Absent when it failed.
+          description: What the Step returned, the Event a wait got, or the ID of the Event a send stored, as JSON. Absent when it failed.
           x-go-type: json.RawMessage
           x-order: 4
           example:
@@ -941,6 +962,12 @@ components:
           description: When the server recorded the Step.
           example: "2026-11-16T08:00:02Z"
           x-order: 7
+        wakeAt:
+          type: string
+          format: date-time
+          description: When a sleep ends. Present for sleep.
+          example: "2026-11-16T08:10:02Z"
+          x-order: 8
       required:
         - id
         - kind

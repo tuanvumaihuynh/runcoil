@@ -380,31 +380,7 @@ func (w *Worker) recordStep(a *attempt, r runstate.StepReport) (runstate.Record,
 	}
 
 	if err != nil {
-		if a.isTimedOut() {
-			return runstate.Record{}, false
-		}
-
-		switch {
-		case errorCode(err) == runcoilv1.ErrorCode_ERROR_CODE_RUN_CANCELLED:
-			// The server ended the Run for its timeout before its cancel reached this worker.
-			a.cancel(ErrTimeout)
-			logger.InfoContext(a.ctx, "step report refused: the run was cancelled; attempt ended")
-		case errorCode(err) == runcoilv1.ErrorCode_ERROR_CODE_STALE_LEASE:
-			logger.InfoContext(a.ctx, "step report refused: lease is stale")
-		case w.endSession(a.ctx, session, err):
-			logger.WarnContext(a.ctx, "step report refused: worker session ended; attempt ended")
-		case a.ctx.Err() != nil:
-			// The attempt ended while the report was sent; there is nothing to fail.
-		case refused(err):
-			logger.ErrorContext(a.ctx, "step report refused; the run fails", slog.Any("error", err))
-			w.report(a, runFailureToProto(runcoilv1.ErrorKind_ERROR_KIND_ERROR,
-				fmt.Sprintf("the server refused the report of step %q: %s", r.StepID, refusal(err)), ""))
-		default:
-			logger.ErrorContext(a.ctx, "step report failed; attempt ended", slog.Any("error", err))
-		}
-
-		a.endUnlessTimedOut()
-
+		w.stepCallFailed(a, logger, session, r.StepID, err)
 		return runstate.Record{}, false
 	}
 
@@ -451,4 +427,33 @@ func (w *Worker) completeStep(a *attempt, r runstate.StepReport) (*runcoilv1.Com
 	})
 
 	return resp, err
+}
+
+// stepCallFailed ends the attempt after a Step call that failed. A call the server refuses
+// for good fails the Run first, so the Run does not run again.
+func (w *Worker) stepCallFailed(a *attempt, logger *slog.Logger, session string, stepID string, err error) {
+	if a.isTimedOut() {
+		return
+	}
+
+	switch {
+	case errorCode(err) == runcoilv1.ErrorCode_ERROR_CODE_RUN_CANCELLED:
+		// The server ended the Run for its timeout before its cancel reached this worker.
+		a.cancel(ErrTimeout)
+		logger.InfoContext(a.ctx, "step report refused: the run was cancelled; attempt ended")
+	case errorCode(err) == runcoilv1.ErrorCode_ERROR_CODE_STALE_LEASE:
+		logger.InfoContext(a.ctx, "step report refused: lease is stale")
+	case w.endSession(a.ctx, session, err):
+		logger.WarnContext(a.ctx, "step report refused: worker session ended; attempt ended")
+	case a.ctx.Err() != nil:
+		// The attempt ended while the report was sent; there is nothing to fail.
+	case refused(err):
+		logger.ErrorContext(a.ctx, "step report refused; the run fails", slog.Any("error", err))
+		w.report(a, runFailureToProto(runcoilv1.ErrorKind_ERROR_KIND_ERROR,
+			fmt.Sprintf("the server refused the report of step %q: %s", stepID, refusal(err)), ""))
+	default:
+		logger.ErrorContext(a.ctx, "step report failed; attempt ended", slog.Any("error", err))
+	}
+
+	a.endUnlessTimedOut()
 }

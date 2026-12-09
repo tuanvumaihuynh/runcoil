@@ -140,14 +140,20 @@ func (e RunStatus) Valid() bool {
 
 // Defines values for RunWaitingReason.
 const (
+	RunWaitingReasonEvent  RunWaitingReason = "event"
 	RunWaitingReasonRetry  RunWaitingReason = "retry"
+	RunWaitingReasonSleep  RunWaitingReason = "sleep"
 	RunWaitingReasonWorker RunWaitingReason = "worker"
 )
 
 // Valid indicates whether the value is a known member of the RunWaitingReason enum.
 func (e RunWaitingReason) Valid() bool {
 	switch e {
+	case RunWaitingReasonEvent:
+		return true
 	case RunWaitingReasonRetry:
+		return true
+	case RunWaitingReasonSleep:
 		return true
 	case RunWaitingReasonWorker:
 		return true
@@ -158,13 +164,22 @@ func (e RunWaitingReason) Valid() bool {
 
 // Defines values for StepKind.
 const (
-	Do StepKind = "do"
+	StepKindDo    StepKind = "do"
+	StepKindSend  StepKind = "send"
+	StepKindSleep StepKind = "sleep"
+	StepKindWait  StepKind = "wait"
 )
 
 // Valid indicates whether the value is a known member of the StepKind enum.
 func (e StepKind) Valid() bool {
 	switch e {
-	case Do:
+	case StepKindDo:
+		return true
+	case StepKindSend:
+		return true
+	case StepKindSleep:
+		return true
+	case StepKindWait:
 		return true
 	default:
 		return false
@@ -175,6 +190,7 @@ func (e StepKind) Valid() bool {
 const (
 	StepStatusFailed    StepStatus = "failed"
 	StepStatusSucceeded StepStatus = "succeeded"
+	StepStatusTimedOut  StepStatus = "timed_out"
 )
 
 // Valid indicates whether the value is a known member of the StepStatus enum.
@@ -183,6 +199,8 @@ func (e StepStatus) Valid() bool {
 	case StepStatusFailed:
 		return true
 	case StepStatusSucceeded:
+		return true
+	case StepStatusTimedOut:
 		return true
 	default:
 		return false
@@ -615,7 +633,7 @@ type RunList struct {
 	NextPageToken *string `json:"nextPageToken,omitempty"`
 }
 
-// RunStatus Where a Run is in its life. queued, never started; running, started and not ended, including while it waits to retry a Step; succeeded and failed, ended.
+// RunStatus Where a Run is in its life. queued, never started; running, started and not ended, including while it waits to retry a Step, sleeps or waits for an Event; succeeded and failed, ended.
 type RunStatus string
 
 // RunSummary A Run as a list shows it.
@@ -656,10 +674,10 @@ type RunTask struct {
 
 // RunWaiting What a Run that is not running waits for.
 type RunWaiting struct {
-	// Reason worker, the Run is ready and waits for a worker to claim it; retry, it waits until it may try a failed Step again.
+	// Reason worker, the Run is ready and waits for a worker to claim it; retry, it waits until it may try a failed Step again; sleep, it sleeps on stepId; event, it waits on stepId for an Event.
 	Reason RunWaitingReason `json:"reason"`
 
-	// ReadyAt When the Run became ready, or for retry, when it becomes ready.
+	// ReadyAt When the Run became ready; for retry and sleep, when it becomes ready; for event, when its wait times out.
 	ReadyAt time.Time `json:"readyAt"`
 
 	// RetryStepId The Step the Run tries again. Absent when no Step failed.
@@ -670,9 +688,18 @@ type RunWaiting struct {
 
 	// StartDeadlineAt When the Run fails if no worker has started it. Absent when it has no start deadline.
 	StartDeadlineAt *time.Time `json:"startDeadlineAt,omitempty"`
+
+	// StepId The Step the Run sleeps or waits on. Present for sleep and event.
+	StepId *string `json:"stepId,omitempty"`
+
+	// EventName The name of the Event the Run waits for. Present for event.
+	EventName *string `json:"eventName,omitempty"`
+
+	// EventKey The key of the Event the Run waits for. Present for event.
+	EventKey *string `json:"eventKey,omitempty"`
 }
 
-// RunWaitingReason worker, the Run is ready and waits for a worker to claim it; retry, it waits until it may try a failed Step again.
+// RunWaitingReason worker, the Run is ready and waits for a worker to claim it; retry, it waits until it may try a failed Step again; sleep, it sleeps on stepId; event, it waits on stepId for an Event.
 type RunWaitingReason string
 
 // Step A Step a Run recorded.
@@ -680,13 +707,13 @@ type Step struct {
 	// Id The Step's ID in the Run, its name and a counter after the first use, such as charge#2.
 	Id string `json:"id"`
 
-	// Kind What the Step records. do, the result of a function.
+	// Kind What the Step records. do, the result of a function; sleep, a pause; wait, an Event the Run waited for; send, an Event the Run sent.
 	Kind StepKind `json:"kind"`
 
-	// Status Whether the Step succeeded or failed for good.
+	// Status Whether the Step succeeded or failed for good; timed_out for a wait that got no Event.
 	Status StepStatus `json:"status"`
 
-	// Output What the Step returned, as JSON. Absent when it failed.
+	// Output What the Step returned, the Event a wait got, or the ID of the Event a send stored, as JSON. Absent when it failed.
 	Output *json.RawMessage `json:"output,omitempty"`
 
 	// Error Why the Step failed. Absent when it succeeded.
@@ -697,12 +724,15 @@ type Step struct {
 
 	// RecordedAt When the server recorded the Step.
 	RecordedAt time.Time `json:"recordedAt"`
+
+	// WakeAt When a sleep ends. Present for sleep.
+	WakeAt *time.Time `json:"wakeAt,omitempty"`
 }
 
-// StepKind What the Step records. do, the result of a function.
+// StepKind What the Step records. do, the result of a function; sleep, a pause; wait, an Event the Run waited for; send, an Event the Run sent.
 type StepKind string
 
-// StepStatus Whether the Step succeeded or failed for good.
+// StepStatus Whether the Step succeeded or failed for good; timed_out for a wait that got no Event.
 type StepStatus string
 
 // Task A Task with its settings, its schedule and the live workers that serve it.

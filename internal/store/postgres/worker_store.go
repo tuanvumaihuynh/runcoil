@@ -330,6 +330,7 @@ func (s *Store) listAssigns(ctx context.Context, leases []gen.LeaseClaimRow) ([]
 			Output:       st.Output,
 			ErrorCode:    st.ErrorCode,
 			ErrorMessage: st.ErrorMessage,
+			WakeAt:       st.WakeAt,
 		}))
 	}
 

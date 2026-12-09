@@ -143,13 +143,21 @@ func stepRecordsFromProto(steps []*runcoilv1.StepRecord) map[string]runstate.Rec
 	return recorded
 }
 
+var stepTypes = map[runcoilv1.StepRecord_Kind]string{
+	runcoilv1.StepRecord_KIND_DO:    runstate.TypeDo,
+	runcoilv1.StepRecord_KIND_SLEEP: runstate.TypeSleep,
+	runcoilv1.StepRecord_KIND_WAIT:  runstate.TypeWait,
+	runcoilv1.StepRecord_KIND_SEND:  runstate.TypeSend,
+}
+
 func stepRecordFromProto(rec *runcoilv1.StepRecord) runstate.Record {
+	typ := stepTypes[rec.GetKind()]
 	failure := rec.GetFailure()
 	if failure == nil {
-		return runstate.Record{Succeeded: true, Output: rec.GetOutput()}
+		return runstate.Record{Type: typ, Succeeded: true, Output: rec.GetOutput(), TimedOut: rec.GetTimedOut()}
 	}
 
-	return runstate.Record{Kind: failureKindFromProto(failure.GetCode()), Message: failure.GetMessage()}
+	return runstate.Record{Type: typ, Kind: failureKindFromProto(failure.GetCode()), Message: failure.GetMessage()}
 }
 
 func errorKindToProto(kind string) runcoilv1.ErrorKind {

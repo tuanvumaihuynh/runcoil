@@ -41,6 +41,36 @@ func (h clientHandler) Invoke(ctx context.Context, req *runcoilv1.InvokeRequest)
 	return &runcoilv1.InvokeResponse{RunId: runID.String()}, nil
 }
 
+// SendEvent stores an Event in the project of the API key.
+func (h clientHandler) SendEvent(ctx context.Context, req *runcoilv1.SendEventRequest) (*runcoilv1.SendEventResponse, error) {
+	apiKey, err := connectutil.BearerToken(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read api key: %w", err)
+	}
+
+	projectID, err := h.s.apiKeyService.AuthenticateAPIKey(ctx, apiKey)
+	if err != nil {
+		return nil, fmt.Errorf("authenticate api key: %w", err)
+	}
+
+	params := services.SendEventParams{
+		ProjectID: projectID,
+		Name:      req.GetName(),
+		Key:       req.GetKey(),
+		Data:      []byte(req.GetData()),
+	}
+	if key := req.GetIdempotencyKey(); key != "" {
+		params.IdempotencyKey = &key
+	}
+
+	eventID, err := h.s.eventService.SendEvent(ctx, params)
+	if err != nil {
+		return nil, fmt.Errorf("send event: %w", err)
+	}
+
+	return &runcoilv1.SendEventResponse{EventId: eventID.String()}, nil
+}
+
 func invokeTaskFromRequest(projectID uuid.UUID, req *runcoilv1.InvokeRequest) services.InvokeTaskParams {
 	params := services.InvokeTaskParams{
 		ProjectID: projectID,

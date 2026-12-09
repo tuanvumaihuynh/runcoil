@@ -30,6 +30,26 @@ type fakeRunStore struct {
 	cancels     []domain.LeaseCancel
 	finalizes   int
 	grace       time.Duration
+	processes   int
+	waitExpires int
+}
+
+func (f *fakeRunStore) ProcessEvents(context.Context, int) (domain.ProcessedEvents, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.processes++
+
+	return domain.ProcessedEvents{}, nil
+}
+
+func (f *fakeRunStore) ExpireWaits(context.Context, int) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.waitExpires++
+
+	return 0, nil
 }
 
 func (f *fakeRunStore) RequestTimeoutCancels(context.Context, int) ([]domain.LeaseCancel, error) {
@@ -147,6 +167,7 @@ func testConfig() Config {
 		DeadWorkerCheckInterval:    10 * time.Millisecond,
 		ScheduleCheckInterval:      10 * time.Millisecond,
 		TimeoutCheckInterval:       10 * time.Millisecond,
+		EventProcessInterval:       10 * time.Millisecond,
 		CancelGrace:                time.Minute,
 		MaxLostAttempts:            5,
 		WorkerTTL:                  20 * time.Millisecond,
@@ -270,6 +291,7 @@ func TestConfigValidate(t *testing.T) {
 		{name: "start deadline", modify: func(c *Config) { c.StartDeadlineCheckInterval = 0 }, want: "start deadline check interval must be greater than 0"},
 		{name: "dead worker", modify: func(c *Config) { c.DeadWorkerCheckInterval = 0 }, want: "dead worker check interval must be greater than 0"},
 		{name: "schedule", modify: func(c *Config) { c.ScheduleCheckInterval = 0 }, want: "schedule check interval must be greater than 0"},
+		{name: "events", modify: func(c *Config) { c.EventProcessInterval = 0 }, want: "event process interval must be greater than 0"},
 		{name: "lost attempts negative", modify: func(c *Config) { c.MaxLostAttempts = -1 }, want: "max lost attempts must be between 0 and 100"},
 		{name: "lost attempts too many", modify: func(c *Config) { c.MaxLostAttempts = 101 }, want: "max lost attempts must be between 0 and 100"},
 	}
@@ -304,4 +326,16 @@ func TestRunCancelsTimedOutAttempts(t *testing.T) {
 
 	assert.Positive(t, runStore.finalizes)
 	assert.Equal(t, time.Minute, runStore.grace)
+}
+
+func TestRunProcessesEventsAndExpiresWaits(t *testing.T) {
+	runStore := &fakeRunStore{fullPromote: true}
+	start(t, newService(runStore))
+
+	require.Eventually(t, func() bool {
+		runStore.mu.Lock()
+		defer runStore.mu.Unlock()
+
+		return runStore.processes >= 3 && runStore.waitExpires >= 3
+	}, time.Second, 5*time.Millisecond, "a backlog of delayed Runs does not hold up the Events")
 }

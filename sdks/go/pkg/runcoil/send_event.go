@@ -19,8 +19,8 @@ type SendEventRequest struct {
 	IdempotencyKey string
 }
 
-// SendEvent sends an Event, which resumes the Runs waiting for its name and key, and
-// returns its ID.
+// SendEvent sends an Event, which starts a Run of each Task triggered by its name and
+// resumes the Runs waiting for its name and key, and returns its ID.
 func (c *Client) SendEvent(ctx context.Context, req SendEventRequest) (string, error) {
 	msg := &runcoilv1.SendEventRequest{Name: req.Name, Key: req.Key, IdempotencyKey: req.IdempotencyKey}
 	if req.Data != nil {

@@ -26,6 +26,8 @@ const (
 	// deregisterTimeout bounds the Deregister at the end of Shutdown, so a server that is
 	// down holds up the shutdown for no longer.
 	deregisterTimeout = 5 * time.Second
+	maxEventTriggers  = 32
+	maxEventNameBytes = 255
 )
 
 // WorkerOption configures a Worker in NewWorker.
@@ -106,6 +108,7 @@ type taskCfg struct {
 	startDeadline *time.Duration
 	timeout       *time.Duration
 	schedule      *schedule
+	events        []string
 	// crons counts the Cron options, so a second one is refused.
 	crons int
 }
@@ -141,6 +144,23 @@ func (c *taskCfg) validate() error {
 		return errors.New("cron is empty")
 	}
 
+	if len(c.events) > maxEventTriggers {
+		return fmt.Errorf("a task has at most %d event triggers", maxEventTriggers)
+	}
+
+	seen := make(map[string]bool, len(c.events))
+	for _, name := range c.events {
+		if name == "" || len(name) > maxEventNameBytes || strings.ContainsRune(name, 0) {
+			return fmt.Errorf("event name %q must be 1 to %d bytes with no NUL byte", name, maxEventNameBytes)
+		}
+
+		if seen[name] {
+			return fmt.Errorf("event %q is a trigger twice", name)
+		}
+
+		seen[name] = true
+	}
+
 	return nil
 }
 
@@ -167,6 +187,14 @@ func StartDeadline(d time.Duration) TaskOption {
 // the Run was created. Without Timeout an attempt runs as long as it takes.
 func Timeout(d time.Duration) TaskOption {
 	return func(c *taskCfg) { c.timeout = &d }
+}
+
+// OnEvent makes a Run of the Task for each Event named name, with the Event's data as
+// input. Only Events sent after the server first sees the trigger count. Repeat it for
+// several names, at most 32. A Task that sends the Event it is triggered by starts itself
+// again, without end.
+func OnEvent(name string) TaskOption {
+	return func(c *taskCfg) { c.events = append(c.events, name) }
 }
 
 // CronOption configures the schedule that Cron sets.

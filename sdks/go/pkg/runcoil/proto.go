@@ -130,6 +130,10 @@ func taskDefinitionToProto(t *task) *runcoilv1.TaskDefinition {
 		}
 	}
 
+	for _, name := range t.cfg.events {
+		def.Triggers = append(def.Triggers, &runcoilv1.EventTrigger{Event: name})
+	}
+
 	return def
 }
 

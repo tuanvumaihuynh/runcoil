@@ -63,6 +63,23 @@ func TestNewTaskValidates(t *testing.T) {
 	assert.EqualError(t, w.NewTask("charge", Handler{}), `new task "charge": handler is required`)
 	require.NoError(t, w.NewTask("charge", h))
 	assert.EqualError(t, w.NewTask("charge", h), `new task "charge": task name is already registered`)
+	assert.EqualError(t, w.NewTask("notify", h, OnEvent("")),
+		`new task "notify": event name "" must be 1 to 255 bytes with no NUL byte`)
+	assert.EqualError(t, w.NewTask("notify", h, OnEvent("order.created"), OnEvent("order.created")),
+		`new task "notify": event "order.created" is a trigger twice`)
+}
+
+func TestOnEventDeclaresTriggers(t *testing.T) {
+	h := HandlerFunc(func(context.Context, struct{}) (struct{}, error) { return struct{}{}, nil })
+	tk := &task{name: "notify", handler: h}
+	for _, opt := range []TaskOption{OnEvent("order.created"), OnEvent("order.paid")} {
+		opt(&tk.cfg)
+	}
+
+	def := taskDefinitionToProto(tk)
+	require.Len(t, def.GetTriggers(), 2)
+	assert.Equal(t, "order.created", def.GetTriggers()[0].GetEvent())
+	assert.Equal(t, "order.paid", def.GetTriggers()[1].GetEvent())
 }
 
 func TestRunSucceeds(t *testing.T) {

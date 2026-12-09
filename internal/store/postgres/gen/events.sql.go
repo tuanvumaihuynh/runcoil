@@ -82,7 +82,6 @@ type EventInboxAddParams struct {
 	ProjectID uuid.UUID
 }
 
-// Only an Event with a key goes to the inbox: one with no key resolves no wait.
 func (q *Queries) EventInboxAdd(ctx context.Context, db DBTX, arg EventInboxAddParams) error {
 	_, err := db.Exec(ctx, eventInboxAdd, arg.EventID, arg.ProjectID)
 	return err

@@ -71,6 +71,26 @@ JOIN tasks t ON t.id = c.task_id
 JOIN (SELECT unnest(@ids::uuid[]) AS id, unnest(@start_deadline_ats::timestamptz[]) AS start_deadline_at) AS v
   ON v.id = c.id;
 
+-- name: RunCreateTriggered :exec
+-- One queued Run per pair of @event_ids and @task_ids, with the Event's payload as input.
+-- config keeps the Task's retry policy and timeout, and the queue row its start deadline.
+WITH v AS (
+    SELECT unnest(@ids::uuid[]) AS id, unnest(@event_ids::uuid[]) AS event_id,
+           unnest(@task_ids::uuid[]) AS task_id
+), created AS (
+    INSERT INTO runs (id, created_at, project_id, task_id, source, event_id, status, input, config)
+    SELECT v.id, now(), t.project_id, t.id, 'event', e.id, 'queued', e.payload,
+           jsonb_build_object('retry', t.retry_policy, 'timeout', t.timeout)
+    FROM v
+    JOIN events e ON e.id = v.event_id
+    JOIN tasks t ON t.id = v.task_id
+    RETURNING id, project_id, task_id
+)
+INSERT INTO run_queue (run_id, project_id, task_id, ready_at, start_deadline_at)
+SELECT c.id, c.project_id, c.task_id, now(), now() + t.start_deadline
+FROM created c
+JOIN tasks t ON t.id = c.task_id;
+
 -- name: RunCreateInvoked :one
 -- One Run of the Task with the ID @task_id, or with no @task_id the Task named by @app and
 -- @name, in the project, with @input. With no @delay it is queued at once; with one it

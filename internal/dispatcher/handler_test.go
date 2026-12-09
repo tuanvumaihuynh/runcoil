@@ -25,6 +25,7 @@ func TestRegistrationFromProto(t *testing.T) {
 				Name:          "ship",
 				Retry:         &runcoilv1.RetryPolicy{MaxAttempts: 3, Delays: []*durationpb.Duration{durationpb.New(5 * time.Second)}},
 				StartDeadline: durationpb.New(time.Minute),
+				Triggers:      []*runcoilv1.EventTrigger{{Event: "order.created"}, {Event: "order.paid"}},
 			},
 		},
 	})
@@ -39,6 +40,7 @@ func TestRegistrationFromProto(t *testing.T) {
 				Name:          "ship",
 				Retry:         &domain.RetryPolicy{MaxAttempts: 3, Delays: []time.Duration{5 * time.Second}},
 				StartDeadline: &deadline,
+				Triggers:      []string{"order.created", "order.paid"},
 			},
 		},
 	}, reg)

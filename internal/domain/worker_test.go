@@ -102,6 +102,7 @@ func TestRegistrationValidatesTaskSettings(t *testing.T) {
 		{name: "zero start deadline", def: TaskDefinition{Name: "a", StartDeadline: &zero}, want: "start deadline must be greater than 0"},
 		{name: "zero timeout", def: TaskDefinition{Name: "a", Timeout: &zero}, want: "timeout must be at least 1ms"},
 		{name: "bad cron", def: TaskDefinition{Name: "a", Schedule: &Schedule{Cron: "0 0 30 2 *", Overlap: OverlapAllow}}, want: "schedule: cron never fires"},
+		{name: "NUL in a trigger", def: TaskDefinition{Name: "a", Triggers: []string{"order\x00"}}, want: "trigger: event name must not contain a NUL byte"},
 	}
 
 	for _, tt := range tests {

@@ -307,6 +307,9 @@ func registrationFromProto(req *runcoilv1.RegisterRequest) domain.Registration {
 
 		def.Retry = retryPolicyFromProto(t.GetRetry())
 		def.Schedule = scheduleFromProto(t.GetSchedule())
+		for _, trigger := range t.GetTriggers() {
+			def.Triggers = append(def.Triggers, trigger.GetEvent())
+		}
 
 		reg.Tasks = append(reg.Tasks, def)
 	}

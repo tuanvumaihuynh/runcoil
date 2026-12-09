@@ -24,11 +24,28 @@ func TestIntegrationRollbackFailsWaitingRuns(t *testing.T) {
 	f.exec(`INSERT INTO run_queue (run_id, project_id, task_id, ready_at, lost_count)
 	        VALUES ($1, $2, $3, now(), 0)`, queued.RunID, f.projectID, f.taskID)
 
-	require.NoError(t, goose.Down(stdlib.OpenDBFromPool(f.pool), "migrations"))
+	require.NoError(t, goose.DownTo(stdlib.OpenDBFromPool(f.pool), "migrations", 20261208090000))
 
 	status, code := f.runEnd(waiting.RunID)
 	require.Equal(t, "failed", status)
 	assert.Equal(t, "error", *code)
 	status, _ = f.runEnd(queued.RunID)
 	assert.NotEqual(t, "failed", status)
+}
+
+func TestIntegrationRollbackKeepsTriggeredRuns(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test")
+	}
+
+	f := newFixture(t)
+	f.register(map[string][]string{"notify": {"order.created"}})
+	f.send(f.event("order.created", "", ""))
+	f.process()
+
+	db := stdlib.OpenDBFromPool(f.pool)
+	require.NoError(t, goose.DownTo(db, "migrations", 20261209090000))
+	assert.Equal(t, 1, f.count(`SELECT count(*) FROM runs WHERE source = 'invoke'`))
+
+	require.NoError(t, goose.Up(db, "migrations"))
 }

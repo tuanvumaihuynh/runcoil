@@ -83,6 +83,12 @@ func (r Registration) Validate() error {
 				return &RegistrationError{Message: "schedule: " + err.Error(), TaskName: def.Name}
 			}
 		}
+
+		for _, name := range def.Triggers {
+			if err := (Event{Name: name}).Validate(); err != nil {
+				return &RegistrationError{Message: "trigger: " + err.Error(), TaskName: def.Name}
+			}
+		}
 	}
 
 	return nil

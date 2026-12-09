@@ -55,7 +55,7 @@ func (c *Config) RegisterFlags(fs *pflag.FlagSet) {
 		"How often schedules whose tick has come make their Runs. A cron with seconds fires no more often than this.")
 	fs.DurationVar(&c.TimeoutCheckInterval, "scheduler.timeout-check-interval", time.Second,
 		"How often attempts past their Task's timeout are cancelled, and cancels with no answer within run.cancel-grace end their Runs.")
-	fs.DurationVar(&c.EventProcessInterval, "scheduler.event-process-interval", time.Second,
+	fs.DurationVar(&c.EventProcessInterval, "scheduler.event-process-interval", 100*time.Millisecond,
 		"How often sent Events resume the Runs waiting for them, and waits past their timeout resume.")
 	fs.DurationVar(&c.CancelGrace, "run.cancel-grace", 30*time.Second,
 		"How long a worker has to stop a cancelled handler before the server ends the Run itself.")

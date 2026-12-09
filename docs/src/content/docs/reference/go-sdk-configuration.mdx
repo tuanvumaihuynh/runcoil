@@ -15,8 +15,8 @@ go get github.com/runcoil/runcoil/sdks/go
 
 | Package | Contents |
 | --- | --- |
-| `pkg/runcoil` | Client, worker, Tasks, handlers |
-| `pkg/step` | `step.Do` and its options |
+| `pkg/runcoil` | Client, worker, Tasks, handlers, `Invoke`, `SendEvent` |
+| `pkg/step` | `step.Do`, `step.Sleep`, `step.WaitForEvent`, `step.SendEvent` |
 | `pkg/retry` | Retry policies and error marks |
 
 ## Options
@@ -27,7 +27,7 @@ go get github.com/runcoil/runcoil/sdks/go
 
 | Option | Environment variable | Default | Meaning |
 | --- | --- | --- | --- |
-| `runcoil.URL(u)` | `RUNCOIL_URL` | None, required | Address of the worker port of the server, such as `http://localhost:7070`. The scheme is `http` or `https` |
+| `runcoil.URL(u)` | `RUNCOIL_URL` | None, required | Address of the server port for workers and the client API, such as `http://localhost:7070`. The scheme is `http` or `https` |
 | `runcoil.APIKey(key)` | `RUNCOIL_API_KEY` | None, required | API key of the project, `rc_api_...` |
 | `runcoil.Logger(l)` | | Logs nothing | The `*slog.Logger` for the log lines of the SDK |
 
@@ -47,9 +47,11 @@ go get github.com/runcoil/runcoil/sdks/go
 | --- | --- | --- | --- |
 | `runcoil.Retry(policy)` | The server default | See [Retry policy](#retry-policy) | Retry policy of the Steps of the Task |
 | `runcoil.StartDeadline(d)` | No deadline | Greater than 0 | Fails a Run that has not started within `d` |
+| `runcoil.Timeout(d)` | No timeout | At least 1ms | Cancels an attempt that runs longer than `d`, and fails the Run with `timeout`. See [Timeouts](/concepts/tasks-and-runs/#timeouts) |
 | `runcoil.Cron(expr, opts...)` | No schedule | One per Task | Makes a Run at each tick of `expr`, in UTC. See [Schedules](/concepts/schedules/) |
+| `runcoil.OnEvent(name)` | No trigger | At most 32 per Task | Makes a Run for each Event named `name`, with its data as input. See [Event triggers](/concepts/events/#event-triggers) |
 
-The server stores these options when the worker registers. `Retry` and `StartDeadline` reach only scheduled Runs today. See [Tasks and Runs](/concepts/tasks-and-runs/#why-a-run-fails).
+The server stores these options when the worker registers, and copies `Retry`, `StartDeadline`, and `Timeout` to each new Run. See [Task settings](/concepts/tasks-and-runs/#task-settings).
 
 ### Schedule
 
@@ -59,6 +61,26 @@ The server stores these options when the worker registers. `Retry` and `StartDea
 | --- | --- | --- |
 | `runcoil.AllowOverlap()` | Skip the tick | Makes a Run at a tick even when the last Run of the schedule has not ended |
 
+### Invoke
+
+`client.Invoke(ctx, app, task, input, opts...)` starts a Run and returns its ID. The input is at most 1 MiB of JSON. See [Starting Runs](/concepts/starting-runs/).
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `runcoil.IdempotencyKey(key)` | No key | Within the server's idempotency window, a call with the same key returns the Run that the key started. At most 255 bytes |
+| `runcoil.Delay(d)` | No delay | The Run waits `d` before a worker may start it. Not negative |
+
+### Send an Event
+
+`client.SendEvent(ctx, req)` sends an Event from outside a Run and returns its ID. See [Events](/concepts/events/).
+
+| Field of `runcoil.SendEventRequest` | Limit | Meaning |
+| --- | --- | --- |
+| `Name` | 1 to 255 bytes | Name of the Event |
+| `Key` | At most 1024 bytes | Key that waits match. Empty: the Event resumes no wait |
+| `Data` | At most 1 MiB of JSON | Data of the Event, encoded as JSON. `nil` sends none |
+| `IdempotencyKey` | At most 255 bytes | Within the server's idempotency window, a call with the same key returns the Event that the key sent |
+
 ### Step
 
 `step.Do(ctx, id, fn, opts...)` runs one Step. The `id` must not be empty.
@@ -66,6 +88,14 @@ The server stores these options when the worker registers. `Retry` and `StartDea
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `step.Retry(policy)` | The policy of the Task, then the server default | Retry policy of this Step |
+
+These functions are Steps too, with an ID of their own. Call them from the handler, not inside a `step.Do` function.
+
+| Function | Meaning |
+| --- | --- |
+| `step.Sleep(ctx, id, d)` | Pauses the Run for `d`. See [Sleep](/concepts/steps/#sleep) |
+| `step.WaitForEvent[T](ctx, id, match, timeout)` | Pauses the Run until an Event matches `match`, and returns its data as `T`, or `step.ErrWaitTimeout`. `match` needs `Event` and `Key`; `Since` is optional. See [Events](/concepts/events/#waiting-for-an-event) |
+| `step.SendEvent(ctx, id, event)` | Sends an Event from the Run, once, and returns its ID |
 
 ## Retry policy
 

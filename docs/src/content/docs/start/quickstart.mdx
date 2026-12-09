@@ -26,7 +26,7 @@ curl localhost:8080/readyz
 # ok
 ```
 
-The server listens on two ports. Port `8080` serves the dashboard and the health checks, and port `7070` is the port that workers connect to.
+The server listens on two ports. Port `8080` serves the dashboard and the health checks, and port `7070` serves your workers and the client API that starts Runs.
 
 ## Create an API key
 
@@ -54,9 +54,21 @@ level=INFO msg="worker registered" app=hello worker_id=<id> slots=2 tasks=[greet
 
 The worker now waits for Runs of `greet`.
 
-:::note
-**You cannot start a Run from the SDK yet.** The call that creates a Run, `Invoke`, is not built. This page grows when it is.
-:::
+## Start a Run
+
+In the dashboard, go to **Tasks**, open `greet`, and select **Invoke**. Enter this input and select **Invoke**:
+
+```json
+{"name": "Ada"}
+```
+
+The dashboard opens the new Run. Its Steps `normalize`, `compose`, and `log` appear as the worker runs them, and the Run ends `succeeded` with the greeting as its output. The worker logs the greeting too:
+
+```text
+level=INFO msg=greeted run_id=<id> greeting="Hello, Ada!"
+```
+
+Your own code starts a Run with `client.Invoke`. See [Starting Runs](/concepts/starting-runs/).
 
 ## Stop the worker
 
@@ -73,3 +85,4 @@ To stop the server and PostgreSQL, run `docker compose down` in the repository r
 
 - Read the code you ran in [`sdks/go/examples/hello`](https://github.com/runcoil/runcoil/tree/main/sdks/go/examples/hello).
 - Learn what the worker registered in [Tasks and Runs](/concepts/tasks-and-runs/).
+- Start Runs from your code in [Starting Runs](/concepts/starting-runs/).

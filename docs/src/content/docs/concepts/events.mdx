@@ -1,0 +1,86 @@
+---
+title: Events
+description: An Event has a name, an optional key, and JSON data. A Run can wait for an Event with step.WaitForEvent, and an Event can start a Run of each Task triggered by its name.
+sidebar:
+  order: 7
+---
+
+An Event is a message with a name, an optional key, and JSON data. A Run can pause until an Event arrives, and an Event can start new Runs.
+
+## Waiting for an Event
+
+`step.WaitForEvent[T](ctx, id, match, timeout)` pauses the Run until an Event with the name and the key of `match` is sent, or `timeout` passes:
+
+```go
+settled, err := step.WaitForEvent[payment](ctx, "settled",
+	step.Match{Event: "payment.settled", Key: in.OrderID}, 24*time.Hour)
+if errors.Is(err, step.ErrWaitTimeout) {
+	// No payment within a day.
+}
+```
+
+- The attempt ends while the Run waits, so the Run holds no worker slot. When the Event arrives, the Run runs again from its first line, and `WaitForEvent` returns the data of the Event decoded into `T`.
+- When `timeout` passes first, `WaitForEvent` returns `step.ErrWaitTimeout`.
+- A wait needs both a name and a key. The key picks one Event among many of the same name, such as the payment of one order.
+- A wait is a Step: it has an ID, and on replay it returns the same Event, or the same timeout, at once.
+
+An Event sent before the Run reaches the wait still counts. The wait takes the earliest Event of its name and key sent since the Run was created, so an Event that arrives during an earlier Step is not lost. To look from another time, set `Match.Since`.
+
+## Sending an Event
+
+From a Run, send an Event with `step.SendEvent`. It is a Step, so a replay returns the stored Event ID and sends nothing again:
+
+```go
+_, err := step.SendEvent(ctx, "notify-shipping", step.Event{
+	Name: "order.paid",
+	Key:  in.OrderID,
+	Data: paid{OrderID: in.OrderID},
+})
+```
+
+From anywhere else, such as a webhook handler, use the client:
+
+```go
+_, err := client.SendEvent(ctx, runcoil.SendEventRequest{
+	Name:           "payment.settled",
+	Key:            orderID,
+	Data:           payment{BankRef: ref},
+	IdempotencyKey: "bank/" + ref,
+})
+```
+
+With an `IdempotencyKey`, a call with a key already used returns the Event that the key sent, and sends no other. The key lasts as long as the server's [idempotency window](/concepts/starting-runs/#idempotency-keys), 24 hours by default.
+
+An Event with no key resumes no wait, but it still starts triggered Runs.
+
+## Event triggers
+
+`runcoil.OnEvent(name)` starts a Run of the Task for each Event with that name. The data of the Event is the input of the Run:
+
+```go
+worker.NewTask("send-receipt", runcoil.HandlerFunc(sendReceipt),
+	runcoil.OnEvent("order.paid"),
+)
+```
+
+- A trigger matches the name only. The key of the Event does not matter.
+- Only Events sent after the server first registers the trigger count. An older Event starts no Run.
+- Repeat `OnEvent` for several names. A Task has at most 32 triggers.
+- Removing `OnEvent` from a Task removes its trigger at the next registration. Added again later, it counts Events from that time on.
+- A triggered Run takes the retry policy, the start deadline, and the timeout of its Task.
+
+:::caution
+**A Task that sends the Event it is triggered by runs forever.** Each Run sends an Event that starts the next Run. The server does not stop this loop.
+:::
+
+## Limits
+
+| Field | Limit |
+| --- | --- |
+| Name | 1 to 255 bytes |
+| Key | At most 1024 bytes |
+| Data | At most 1 MiB of JSON |
+
+Names and keys must be valid UTF-8 with no NUL byte.
+
+The server looks for new Events every 100 milliseconds. The server setting `scheduler.event-process-interval` changes that. See [Server configuration](/reference/server-configuration/#scheduler).

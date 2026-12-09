@@ -58,9 +58,11 @@ func processOrder(ctx context.Context, in orderInput) (orderOutput, error) {
 - **Workers.** A Go worker registers its Tasks, receives Runs, reconnects after an outage, and drains on shutdown.
 - **Steps.** The server saves each Step result, and a Run that runs again skips the Steps already done.
 - **Retries.** A failed Step retries with a delay, by its own policy or the server default.
+- **Starting Runs.** Your code starts a Run with `Invoke`, with an idempotency key and a delay. The dashboard starts one from the Task page.
 - **Schedules.** A Task with a cron expression gets a Run at each tick.
-
-These parts are not built yet: an SDK call that starts a Run, waits, a dashboard, and API key management.
+- **Timeouts.** An attempt that runs past the timeout of its Task is cancelled, and the Run fails.
+- **Sleep and Events.** A Run sleeps or waits for an Event without holding a worker slot, and an Event can start Runs.
+- **Dashboard.** Runs, Tasks, workers, projects, and API keys.
 
 ## Next
 

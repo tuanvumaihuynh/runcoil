@@ -1,0 +1,56 @@
+---
+title: Starting Runs
+description: client.Invoke starts a Run of a Task from your code, with an optional idempotency key and delay. The dashboard starts one from the Task page.
+sidebar:
+  order: 2
+---
+
+A Run starts in one of four ways: your code calls `Invoke`, you select **Invoke** in the dashboard, a [schedule](/concepts/schedules/) ticks, or an [Event](/concepts/events/#event-triggers) arrives.
+
+## Invoke
+
+`client.Invoke(ctx, app, task, input, opts...)` starts a Run and returns its ID. It uses the same client and API key as your workers:
+
+```go
+client, err := runcoil.NewClient() // reads RUNCOIL_URL and RUNCOIL_API_KEY
+if err != nil {
+	log.Fatal(err)
+}
+
+runID, err := client.Invoke(ctx, "shop", "process-order", orderInput{OrderID: "42"},
+	runcoil.IdempotencyKey("order-42"),
+)
+```
+
+- The SDK encodes `input` as JSON. A `nil` input sends none, and the handler gets the zero value of its input type.
+- The input is at most 1 MiB of JSON. The server refuses a larger one with `INPUT_TOO_LARGE`.
+- The Task must be known to the server: a worker of the app has registered it at least once. Otherwise `Invoke` returns `NOT_FOUND`.
+- `Invoke` returns once the Run is queued. It does not wait for the Run to end.
+
+The Run takes the retry policy, the start deadline, and the [timeout](/concepts/tasks-and-runs/#timeouts) of its Task.
+
+## Idempotency keys
+
+`runcoil.IdempotencyKey(key)` makes `Invoke` safe to call again, for example after a network error. A call with a key already used returns the Run that the key started, and starts no other. The rest of the request does not matter: the same key with another Task or another input still returns the first Run.
+
+The server keeps a key for its idempotency window, 24 hours by default. After that, the same key starts a new Run. The server setting `idempotency.window` changes the window. See [Server configuration](/reference/server-configuration/#idempotency).
+
+A key is at most 255 bytes.
+
+## Delay
+
+`runcoil.Delay(d)` makes the Run wait `d` before a worker may start it:
+
+```go
+runID, err := client.Invoke(ctx, "shop", "send-reminder", in, runcoil.Delay(time.Hour))
+```
+
+The Run is `queued` while it waits. A start deadline counts from the end of the delay.
+
+## Dashboard
+
+The Task page in the dashboard has an **Invoke** button. It takes the input as JSON, starts a Run, and opens the page of the new Run. Your role in the project must allow invoking Tasks.
+
+## Protocol
+
+The client API is served on the same port as the worker protocol, `7070` by default. It speaks HTTP/2 only and takes the API key of the project in the `Authorization` header, as workers do. The dashboard port does not serve it.

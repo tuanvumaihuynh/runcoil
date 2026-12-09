@@ -167,6 +167,17 @@ _, err := client.SendEvent(ctx, runcoil.SendEventRequest{
 })
 ```
 
+A Task can also start on an Event: each Event named `order.created` makes a Run, with the
+Event's data as input. Only Events sent after the worker first registers the trigger count:
+
+```go
+worker.NewTask("send-receipt", runcoil.HandlerFunc(sendReceipt),
+	runcoil.OnEvent("order.created"),
+)
+```
+
+A Task that sends the Event it starts on runs again for it, without end.
+
 ## Learn more
 
 - [Steps](https://docs.runcoil.dev/concepts/steps/): replay, Step IDs, and the rules a

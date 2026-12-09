@@ -15,8 +15,7 @@ import (
 	"github.com/runcoil/runcoil/internal/store"
 )
 
-// batchSize is how many Runs one tick of a job handles: 500 a second per server with the
-// default intervals. More is left for the next tick.
+// batchSize is how many Runs one tick of a job handles. More is left for the next tick.
 const batchSize = 500
 
 // workerBatchSize is how many dead worker sessions one tick of the reaper ends. Each may
@@ -44,7 +43,7 @@ type Config struct {
 
 // RegisterFlags declares every key with its default and help text.
 func (c *Config) RegisterFlags(fs *pflag.FlagSet) {
-	fs.DurationVar(&c.RequeueDelayedRunsInterval, "scheduler.requeue-delayed-runs-interval", time.Second,
+	fs.DurationVar(&c.RequeueDelayedRunsInterval, "scheduler.requeue-delayed-runs-interval", 100*time.Millisecond,
 		"How often Runs whose wait is over, such as the backoff before a Step's retry, go back to the queue.")
 	fs.DurationVar(&c.StartDeadlineCheckInterval, "scheduler.start-deadline-check-interval", time.Second,
 		"How often queued Runs that did not start before their start deadline are failed.")

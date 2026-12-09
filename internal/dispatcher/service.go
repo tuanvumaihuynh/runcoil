@@ -83,7 +83,7 @@ func (c RetryConfig) Policy() domain.RetryPolicy {
 // RegisterFlags declares every key with its default and help text.
 func (c *Config) RegisterFlags(fs *pflag.FlagSet) {
 	fs.IntVar(&c.Port, "dispatcher.port", 7070, "Port of the worker protocol and the client API, over HTTP/2.")
-	fs.DurationVar(&c.ClaimInterval, "dispatcher.claim-interval", time.Second, "How often the dispatcher claims queued Runs for the workers with free slots.")
+	fs.DurationVar(&c.ClaimInterval, "dispatcher.claim-interval", 100*time.Millisecond, "How often the dispatcher claims queued Runs for the workers with free slots.")
 	fs.DurationVar(&c.HeartbeatInterval, "dispatcher.heartbeat-interval", 10*time.Second, "How often a worker sends a heartbeat, and the server a keepalive.")
 	fs.DurationVar(&c.WorkerTTL, "dispatcher.worker-ttl", 30*time.Second, "With no heartbeat for longer than this, a worker session ends.")
 	c.Retry.RegisterFlags(fs)

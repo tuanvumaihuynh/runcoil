@@ -46,7 +46,7 @@ The server does not read a `.env` file. A duration is a Go duration, such as `10
 | Flag | Environment variable | Default | Meaning |
 | --- | --- | --- | --- |
 | `--dispatcher.port` | `DISPATCHER_PORT` | `7070` | Port that workers connect to |
-| `--dispatcher.claim-interval` | `DISPATCHER_CLAIM_INTERVAL` | `1s` | How often the server claims queued Runs for the workers with free slots |
+| `--dispatcher.claim-interval` | `DISPATCHER_CLAIM_INTERVAL` | `100ms` | How often the server claims queued Runs for the workers with free slots |
 | `--dispatcher.heartbeat-interval` | `DISPATCHER_HEARTBEAT_INTERVAL` | `10s` | How often a worker sends a heartbeat, and the server a keepalive |
 | `--dispatcher.worker-ttl` | `DISPATCHER_WORKER_TTL` | `30s` | With no heartbeat for longer than this, a worker session ends. Must be longer than the heartbeat interval |
 
@@ -62,7 +62,7 @@ The server does not read a `.env` file. A duration is a Go duration, such as `10
 
 | Flag | Environment variable | Default | Meaning |
 | --- | --- | --- | --- |
-| `--scheduler.requeue-delayed-runs-interval` | `SCHEDULER_REQUEUE_DELAYED_RUNS_INTERVAL` | `1s` | How often Runs whose wait is over, such as the delay before a retry, go back to the queue |
+| `--scheduler.requeue-delayed-runs-interval` | `SCHEDULER_REQUEUE_DELAYED_RUNS_INTERVAL` | `100ms` | How often Runs whose wait is over, such as the delay before a retry, go back to the queue |
 | `--scheduler.start-deadline-check-interval` | `SCHEDULER_START_DEADLINE_CHECK_INTERVAL` | `1s` | How often the server fails queued Runs that did not start before their start deadline |
 | `--scheduler.schedule-check-interval` | `SCHEDULER_SCHEDULE_CHECK_INTERVAL` | `1s` | How often schedules whose tick has come make their Runs. A cron with seconds fires no more often than this |
 

@@ -30,7 +30,7 @@ func TestConfigValidate(t *testing.T) {
 		cfg  Config
 		want string
 	}{
-		{name: "defaults", cfg: Config{Port: 7070, ClaimInterval: time.Second, HeartbeatInterval: 10 * time.Second, WorkerTTL: 30 * time.Second, Retry: validRetry}},
+		{name: "defaults", cfg: Config{Port: 7070, ClaimInterval: 100 * time.Millisecond, HeartbeatInterval: 10 * time.Second, WorkerTTL: 30 * time.Second, Retry: validRetry}},
 		{name: "port out of range", cfg: Config{Port: 70000, ClaimInterval: time.Second, HeartbeatInterval: time.Second, WorkerTTL: 2 * time.Second}, want: "port must be between 1 and 65535"},
 		{name: "no claim interval", cfg: Config{Port: 7070, HeartbeatInterval: time.Second, WorkerTTL: 2 * time.Second}, want: "claim interval must be greater than 0"},
 		{name: "no heartbeat interval", cfg: Config{Port: 7070, ClaimInterval: time.Second, WorkerTTL: time.Second}, want: "heartbeat interval must be greater than 0"},

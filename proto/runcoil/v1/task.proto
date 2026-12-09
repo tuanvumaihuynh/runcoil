@@ -18,6 +18,25 @@ message TaskDefinition {
   // How long one attempt may run. Past it the server cancels the attempt and the Run
   // fails with TIMEOUT. Unset: no timeout.
   google.protobuf.Duration timeout = 5;
+  // Each Event sent with one of these names starts a Run of the Task, with the Event's
+  // data as input. Only Events sent after the Register count. Empty: no triggers, and
+  // earlier ones are removed.
+  repeated EventTrigger triggers = 6 [
+    (buf.validate.field).repeated.max_items = 32,
+    (buf.validate.field).cel = {
+      id: "triggers.unique_event"
+      message: "each event name must appear once"
+      expression: "this.map(t, t.event).unique()"
+    }
+  ];
+}
+
+// Starts a Run of its Task for each Event of this name.
+message EventTrigger {
+  string event = 1 [(buf.validate.field).string = {
+    min_len: 1
+    max_bytes: 255
+  }];
 }
 
 message RetryPolicy {

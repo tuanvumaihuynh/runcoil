@@ -13,8 +13,9 @@ service ClientService {
   // input over the server's limit is INPUT_TOO_LARGE.
   rpc Invoke(InvokeRequest) returns (InvokeResponse);
 
-  // SendEvent stores an Event, which resumes the Runs waiting on its name and key. The
-  // same idempotency_key returns the same Event.
+  // SendEvent stores an Event, which starts a Run of each Task triggered by its name and
+  // resumes the Runs waiting on its name and key. An idempotency_key already used within the
+  // server's idempotency window returns that Event, which starts no other Runs.
   rpc SendEvent(SendEventRequest) returns (SendEventResponse);
 }
 

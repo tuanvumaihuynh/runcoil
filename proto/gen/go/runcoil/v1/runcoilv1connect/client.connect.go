@@ -54,8 +54,9 @@ type ClientServiceClient interface {
 	// request. An unknown Task is NOT_FOUND, input that is not JSON is INVALID_ARGUMENT, and
 	// input over the server's limit is INPUT_TOO_LARGE.
 	Invoke(context.Context, *v1.InvokeRequest) (*v1.InvokeResponse, error)
-	// SendEvent stores an Event, which resumes the Runs waiting on its name and key. The
-	// same idempotency_key returns the same Event.
+	// SendEvent stores an Event, which starts a Run of each Task triggered by its name and
+	// resumes the Runs waiting on its name and key. An idempotency_key already used within the
+	// server's idempotency window returns that Event, which starts no other Runs.
 	SendEvent(context.Context, *v1.SendEventRequest) (*v1.SendEventResponse, error)
 }
 
@@ -72,8 +73,9 @@ type ClientServiceHandler interface {
 	// request. An unknown Task is NOT_FOUND, input that is not JSON is INVALID_ARGUMENT, and
 	// input over the server's limit is INPUT_TOO_LARGE.
 	Invoke(context.Context, *v1.InvokeRequest) (*v1.InvokeResponse, error)
-	// SendEvent stores an Event, which resumes the Runs waiting on its name and key. The
-	// same idempotency_key returns the same Event.
+	// SendEvent stores an Event, which starts a Run of each Task triggered by its name and
+	// resumes the Runs waiting on its name and key. An idempotency_key already used within the
+	// server's idempotency window returns that Event, which starts no other Runs.
 	SendEvent(context.Context, *v1.SendEventRequest) (*v1.SendEventResponse, error)
 }
 

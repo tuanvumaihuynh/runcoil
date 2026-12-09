@@ -60,3 +60,15 @@ func (s *Store) DeleteSession(ctx context.Context, tokenHash []byte) error {
 
 	return nil
 }
+
+func (s *Store) DeleteEndedSessions(ctx context.Context, maxInactive time.Duration, batchSize int) (int, error) {
+	n, err := s.queries.SessionDeleteEnded(ctx, s.db, gen.SessionDeleteEndedParams{
+		MaxInactive: interval(&maxInactive),
+		BatchSize:   int32(batchSize), //nolint:gosec // A small batch size.
+	})
+	if err != nil {
+		return 0, fmt.Errorf("delete ended sessions: %w", err)
+	}
+
+	return int(n), nil
+}

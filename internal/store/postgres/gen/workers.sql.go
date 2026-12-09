@@ -76,6 +76,29 @@ func (q *Queries) WorkerCreate(ctx context.Context, db DBTX, arg WorkerCreatePar
 	return err
 }
 
+const workerDeleteEnded = `-- name: WorkerDeleteEnded :execrows
+DELETE FROM workers
+WHERE id IN (
+    SELECT id
+    FROM workers
+    WHERE ended_at IS NOT NULL AND ended_at < now() - $1::interval
+    LIMIT $2::integer
+)
+`
+
+type WorkerDeleteEndedParams struct {
+	MaxAge    pgtype.Interval
+	BatchSize int32
+}
+
+func (q *Queries) WorkerDeleteEnded(ctx context.Context, db DBTX, arg WorkerDeleteEndedParams) (int64, error) {
+	result, err := db.Exec(ctx, workerDeleteEnded, arg.MaxAge, arg.BatchSize)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const workerDeregister = `-- name: WorkerDeregister :one
 UPDATE workers
 SET ended_at = now(), end_reason = 'deregistered', stream_id = NULL

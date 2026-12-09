@@ -628,3 +628,12 @@ func (s *Store) claimIdempotencyKey(ctx context.Context, tx DB, claim idempotenc
 
 	return heldBy, false, nil
 }
+
+func (s *Store) DeleteExpiredIdempotencyKeys(ctx context.Context, batchSize int) (int, error) {
+	n, err := s.queries.IdempotencyKeyDeleteExpired(ctx, s.db, int32(batchSize)) //nolint:gosec // A small batch size.
+	if err != nil {
+		return 0, fmt.Errorf("delete expired idempotency keys: %w", err)
+	}
+
+	return int(n), nil
+}

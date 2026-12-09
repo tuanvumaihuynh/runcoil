@@ -17,3 +17,14 @@ FROM idempotency_keys
 WHERE project_id = @project_id::uuid
   AND scope = @scope::text
   AND key = @key::text;
+
+-- name: IdempotencyKeyDeleteExpired :execrows
+-- SKIP LOCKED leaves a key that a claim is renewing.
+DELETE FROM idempotency_keys
+WHERE (project_id, scope, key) IN (
+    SELECT project_id, scope, key
+    FROM idempotency_keys
+    WHERE expires_at < now()
+    LIMIT @batch_size::integer
+    FOR UPDATE SKIP LOCKED
+);

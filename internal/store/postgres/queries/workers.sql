@@ -105,3 +105,12 @@ WHERE project_id = @project_id::uuid
   AND ended_at IS NULL
   AND @task_id::uuid = ANY (task_ids)
 ORDER BY id DESC;
+
+-- name: WorkerDeleteEnded :execrows
+DELETE FROM workers
+WHERE id IN (
+    SELECT id
+    FROM workers
+    WHERE ended_at IS NOT NULL AND ended_at < now() - @max_age::interval
+    LIMIT @batch_size::integer
+);

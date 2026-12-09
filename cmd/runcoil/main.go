@@ -100,7 +100,8 @@ func run() error {
 	)
 
 	cfg.Scheduler.WorkerTTL = cfg.Dispatcher.WorkerTTL
-	schedulerService := scheduler.New(cfg.Scheduler, logger, store, store, store, dispatcherService)
+	cfg.Scheduler.SessionMaxInactive = cfg.Account.SessionMaxInactive
+	schedulerService := scheduler.New(cfg.Scheduler, logger, store, store, store, store, dispatcherService)
 	if err := schedulerService.PreparePartitions(ctx); err != nil {
 		return fmt.Errorf("prepare partitions: %w", err)
 	}

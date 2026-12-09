@@ -63,6 +63,29 @@ func (q *Queries) SessionDeleteByUser(ctx context.Context, db DBTX, userID uuid.
 	return err
 }
 
+const sessionDeleteEnded = `-- name: SessionDeleteEnded :execrows
+DELETE FROM sessions
+WHERE token_hash IN (
+    SELECT token_hash
+    FROM sessions
+    WHERE expires_at <= now() OR last_seen_at <= now() - $1::interval
+    LIMIT $2::integer
+)
+`
+
+type SessionDeleteEndedParams struct {
+	MaxInactive pgtype.Interval
+	BatchSize   int32
+}
+
+func (q *Queries) SessionDeleteEnded(ctx context.Context, db DBTX, arg SessionDeleteEndedParams) (int64, error) {
+	result, err := db.Exec(ctx, sessionDeleteEnded, arg.MaxInactive, arg.BatchSize)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const sessionDeleteOthers = `-- name: SessionDeleteOthers :exec
 DELETE FROM sessions
 WHERE user_id = $1::uuid

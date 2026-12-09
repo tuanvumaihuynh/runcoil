@@ -60,6 +60,9 @@ type Config struct {
 	RetentionMaxAge   time.Duration
 	RetentionInterval time.Duration
 	WorkerTTL         time.Duration
+	// SessionMaxInactive is how long a dashboard session may go unused, from
+	// session.max-inactive.
+	SessionMaxInactive time.Duration
 }
 
 // RegisterFlags declares every key with its default and help text.
@@ -141,12 +144,14 @@ type Canceller interface {
 // workers, makes the Runs of schedules whose tick has come, cancels attempts past their
 // timeout, and resumes the Runs whose Event came or whose wait timed out. Each batch locks
 // its rows with SKIP LOCKED, so several servers can run one each. Apart from those jobs it
-// keeps the daily partitions: it makes the next days and drops the expired ones.
+// keeps the daily partitions, making the next days and dropping the expired ones, and
+// deletes expired idempotency keys, ended sessions and old ended workers.
 type Service struct {
 	cfg            Config
 	logger         *slog.Logger
 	runStore       store.RunStore
 	workerStore    store.WorkerStore
+	sessionStore   store.SessionStore
 	partitionStore store.PartitionStore
 	canceller      Canceller
 
@@ -164,6 +169,7 @@ func New(
 	logger *slog.Logger,
 	runStore store.RunStore,
 	workerStore store.WorkerStore,
+	sessionStore store.SessionStore,
 	partitionStore store.PartitionStore,
 	canceller Canceller,
 ) *Service {
@@ -172,6 +178,7 @@ func New(
 		logger:         logger,
 		runStore:       runStore,
 		workerStore:    workerStore,
+		sessionStore:   sessionStore,
 		partitionStore: partitionStore,
 		canceller:      canceller,
 		stopped:        make(chan struct{}),
@@ -273,14 +280,15 @@ func (s *Service) Run(ctx context.Context) error {
 	}
 }
 
-// runRetention makes the partitions of the next days and drops the expired ones, when Run
-// starts and then every retention interval, until ctx ends.
+// runRetention runs a retention pass when Run starts and then every retention interval,
+// until ctx ends.
 func (s *Service) runRetention(ctx context.Context) {
 	ticker := time.NewTicker(s.cfg.RetentionInterval)
 	defer ticker.Stop()
 
 	for {
 		s.keepPartitions(ctx)
+		s.deleteExpiredRows(ctx)
 
 		select {
 		case <-ctx.Done():
@@ -308,6 +316,55 @@ func (s *Service) keepPartitions(ctx context.Context) {
 
 	if err != nil && ctx.Err() == nil {
 		s.logger.ErrorContext(ctx, "drop expired partitions failed", slog.Any("error", err))
+	}
+}
+
+// deleteExpiredRows deletes expired idempotency keys, ended sessions and workers that
+// ended longer than the retention ago, a batch at a time until a batch is short.
+func (s *Service) deleteExpiredRows(ctx context.Context) {
+	jobs := []struct {
+		name   string
+		delete func(context.Context) (int, error)
+	}{
+		{"idempotency keys", func(ctx context.Context) (int, error) {
+			return s.runStore.DeleteExpiredIdempotencyKeys(ctx, batchSize)
+		}},
+		{"sessions", func(ctx context.Context) (int, error) {
+			return s.sessionStore.DeleteEndedSessions(ctx, s.cfg.SessionMaxInactive, batchSize)
+		}},
+		{"workers", func(ctx context.Context) (int, error) {
+			return s.workerStore.DeleteEndedWorkers(ctx, s.cfg.RetentionMaxAge, batchSize)
+		}},
+	}
+
+	for _, job := range jobs {
+		total := 0
+		for ctx.Err() == nil {
+			n, err := job.delete(ctx)
+			total += n
+
+			if err != nil {
+				if ctx.Err() == nil {
+					s.logger.ErrorContext(ctx, "delete expired rows failed",
+						slog.String("table", job.name),
+						slog.Any("error", err),
+					)
+				}
+
+				break
+			}
+
+			if n < batchSize {
+				break
+			}
+		}
+
+		if total > 0 {
+			s.logger.InfoContext(ctx, "expired rows deleted",
+				slog.String("table", job.name),
+				slog.Int("rows", total),
+			)
+		}
 	}
 }
 

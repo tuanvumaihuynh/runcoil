@@ -47,6 +47,26 @@ func (q *Queries) IdempotencyKeyClaim(ctx context.Context, db DBTX, arg Idempote
 	return target_id, err
 }
 
+const idempotencyKeyDeleteExpired = `-- name: IdempotencyKeyDeleteExpired :execrows
+DELETE FROM idempotency_keys
+WHERE (project_id, scope, key) IN (
+    SELECT project_id, scope, key
+    FROM idempotency_keys
+    WHERE expires_at < now()
+    LIMIT $1::integer
+    FOR UPDATE SKIP LOCKED
+)
+`
+
+// SKIP LOCKED leaves a key that a claim is renewing.
+func (q *Queries) IdempotencyKeyDeleteExpired(ctx context.Context, db DBTX, batchSize int32) (int64, error) {
+	result, err := db.Exec(ctx, idempotencyKeyDeleteExpired, batchSize)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const idempotencyKeyGet = `-- name: IdempotencyKeyGet :one
 SELECT target_id
 FROM idempotency_keys

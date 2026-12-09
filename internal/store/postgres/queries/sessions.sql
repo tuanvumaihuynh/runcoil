@@ -47,3 +47,12 @@ WHERE user_id = @user_id::uuid
 -- name: SessionDeleteByUser :exec
 DELETE FROM sessions
 WHERE user_id = @user_id::uuid;
+
+-- name: SessionDeleteEnded :execrows
+DELETE FROM sessions
+WHERE token_hash IN (
+    SELECT token_hash
+    FROM sessions
+    WHERE expires_at <= now() OR last_seen_at <= now() - @max_inactive::interval
+    LIMIT @batch_size::integer
+);

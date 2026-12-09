@@ -45,6 +45,15 @@ type EventInbox struct {
 	ProjectID uuid.UUID
 }
 
+type EventsLegacy struct {
+	ID        uuid.UUID
+	CreatedAt time.Time
+	ProjectID uuid.UUID
+	Name      string
+	Key       *string
+	Payload   []byte
+}
+
 type IdempotencyKey struct {
 	ProjectID uuid.UUID
 	Scope     string
@@ -132,6 +141,23 @@ type RunWait struct {
 	LostCount  int16
 }
 
+type RunsLegacy struct {
+	ID           uuid.UUID
+	CreatedAt    time.Time
+	ProjectID    uuid.UUID
+	TaskID       uuid.UUID
+	Status       string
+	Input        []byte
+	Config       json.RawMessage
+	Output       []byte
+	ErrorCode    *string
+	ErrorMessage *string
+	StartedAt    *time.Time
+	EndedAt      *time.Time
+	Source       string
+	EventID      *uuid.UUID
+}
+
 type Schedule struct {
 	ID            uuid.UUID
 	ProjectID     uuid.UUID
@@ -153,6 +179,19 @@ type Session struct {
 }
 
 type Step struct {
+	RunID        uuid.UUID
+	StepID       string
+	Kind         string
+	Status       string
+	Output       []byte
+	ErrorCode    *string
+	ErrorMessage *string
+	TryCount     int32
+	CreatedAt    time.Time
+	WakeAt       *time.Time
+}
+
+type StepsLegacy struct {
 	RunID        uuid.UUID
 	StepID       string
 	Kind         string

@@ -49,3 +49,21 @@ func TestIntegrationRollbackKeepsTriggeredRuns(t *testing.T) {
 
 	require.NoError(t, goose.Up(db, "migrations"))
 }
+
+func TestIntegrationRollbackKeepsPartitionedRows(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test")
+	}
+
+	f := newFixture(t)
+	lease := f.leasedRun(f.worker())
+	f.exec(`INSERT INTO steps (run_id, step_id, kind, status) VALUES ($1, 'charge', 'do', 'succeeded')`, lease.RunID)
+	f.send(f.event("order.paid", "42", ""))
+
+	require.NoError(t, goose.DownTo(stdlib.OpenDBFromPool(f.pool), "migrations", 20261209120000))
+
+	assert.Equal(t, 1, f.count(`SELECT count(*) FROM runs`))
+	assert.Equal(t, 1, f.count(`SELECT count(*) FROM steps`))
+	assert.Equal(t, 1, f.count(`SELECT count(*) FROM events`))
+	assert.Zero(t, f.count(`SELECT count(*) FROM pg_inherits`))
+}

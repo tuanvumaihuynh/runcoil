@@ -90,3 +90,7 @@ The timeout counts each attempt from its start, not the whole Run. A Run that sl
 ## Task settings
 
 The server stores `runcoil.Retry`, `runcoil.StartDeadline`, and `runcoil.Timeout` when the worker registers, and copies them to each new Run, whether [`Invoke`](/concepts/starting-runs/), a [schedule](/concepts/schedules/), or an [Event](/concepts/events/#event-triggers) starts it. A Run keeps the settings it started with, so a change applies to new Runs only.
+
+## Retention
+
+The server keeps a Run, its Steps, and its output for 30 days after the Run was created, then deletes them. A Run that has not ended by then stays until it ends. The server setting `retention.max-age` changes the time. See [Server configuration](/reference/server-configuration/#retention).

@@ -43,6 +43,9 @@ func TestIntegrationMigrationPartitionsByDay(t *testing.T) {
 		require.Len(t, parts, 4, parent)
 		assert.Contains(t, parts, parent+"_legacy")
 	}
+
+	assert.Zero(t, f.count(`SELECT count(*) FROM pg_constraint WHERE conname LIKE '%_bound_check'`),
+		"the bounds that let the attach skip its scan are dropped after it")
 }
 
 func TestIntegrationCreatePartitionsFillsTheNextDaysOnce(t *testing.T) {
@@ -53,11 +56,11 @@ func TestIntegrationCreatePartitionsFillsTheNextDaysOnce(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 
-	created, err := f.store.CreatePartitions(ctx, 5)
+	created, err := f.store.CreatePartitions(ctx, 6)
 	require.NoError(t, err)
-	assert.Len(t, created, 6, "days 4 and 5 for each table; today is in the legacy partition")
+	assert.Len(t, created, 6, "days 5 and 6 for each table; today and tomorrow are in the legacy partition")
 
-	created, err = f.store.CreatePartitions(ctx, 5)
+	created, err = f.store.CreatePartitions(ctx, 6)
 	require.NoError(t, err)
 	assert.Empty(t, created)
 	assert.Len(t, f.partitionsOf("runs"), 6)
@@ -75,9 +78,9 @@ func TestIntegrationDropKeepsADayWithUnfinishedWork(t *testing.T) {
 	f.exec(`INSERT INTO steps (run_id, step_id, kind, status) VALUES ($1, 'charge', 'do', 'succeeded')`, lease.RunID)
 	f.send(f.event("order.paid", "42", ""))
 
-	// A negative age puts the cutoff three days ahead, so today's legacy partitions and the
+	// A negative age puts the cutoff four days ahead, so the legacy partitions and the
 	// next two days are expired.
-	res, err := f.store.DropExpiredPartitions(ctx, -72*time.Hour)
+	res, err := f.store.DropExpiredPartitions(ctx, -96*time.Hour)
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{"runs_legacy", "steps_legacy", "events_legacy"}, res.Kept)
 	assert.Len(t, res.Dropped, 6)
@@ -86,7 +89,7 @@ func TestIntegrationDropKeepsADayWithUnfinishedWork(t *testing.T) {
 	f.exec(`DELETE FROM run_leases WHERE run_id = $1`, lease.RunID)
 	f.process()
 
-	res, err = f.store.DropExpiredPartitions(ctx, -72*time.Hour)
+	res, err = f.store.DropExpiredPartitions(ctx, -96*time.Hour)
 	require.NoError(t, err)
 	assert.Empty(t, res.Kept)
 	assert.ElementsMatch(t, []string{"runs_legacy", "steps_legacy", "events_legacy"}, res.Dropped)
@@ -94,7 +97,7 @@ func TestIntegrationDropKeepsADayWithUnfinishedWork(t *testing.T) {
 
 	created, err := f.store.CreatePartitions(ctx, 3)
 	require.NoError(t, err)
-	assert.Len(t, created, 9, "today and the next two days come back for each table")
+	assert.Len(t, created, 12, "today and the next three days come back for each table")
 
 	f.leasedRun(f.worker())
 	assert.Equal(t, 1, f.count(`SELECT count(*) FROM runs`))
@@ -140,7 +143,7 @@ func TestIntegrationDropFinalizesADetachCutShort(t *testing.T) {
 	require.NoError(t, reader.Commit(ctx))
 	require.Equal(t, 1, f.count(`SELECT count(*) FROM pg_inherits WHERE inhdetachpending`))
 
-	res, err := f.store.DropExpiredPartitions(ctx, -72*time.Hour)
+	res, err := f.store.DropExpiredPartitions(ctx, -96*time.Hour)
 	require.NoError(t, err)
 	assert.Len(t, res.Dropped, 10, "the pending detach, though its day has not expired, and every expired day")
 	assert.Empty(t, f.partitionsOf("runs"))
@@ -161,7 +164,7 @@ func TestIntegrationDropGoesOnAfterATableFails(t *testing.T) {
 	_, err = locker.Exec(ctx, `LOCK TABLE runs_legacy IN SHARE UPDATE EXCLUSIVE MODE`)
 	require.NoError(t, err)
 
-	res, err := f.store.DropExpiredPartitions(ctx, -72*time.Hour)
+	res, err := f.store.DropExpiredPartitions(ctx, -96*time.Hour)
 	require.ErrorContains(t, err, "lock timeout")
 	require.NoError(t, locker.Rollback(ctx))
 
@@ -186,23 +189,23 @@ func TestIntegrationPartitionPassSkipsWhileAnotherServerHoldsTheLock(t *testing.
 	_, err = other.Exec(ctx, `SELECT pg_advisory_lock($1)`, int64(0x72756e636f696c01))
 	require.NoError(t, err)
 
-	created, err := f.store.CreatePartitions(ctx, 5)
+	created, err := f.store.CreatePartitions(ctx, 6)
 	require.NoError(t, err)
 	assert.Empty(t, created)
 
-	res, err := f.store.DropExpiredPartitions(ctx, -72*time.Hour)
+	res, err := f.store.DropExpiredPartitions(ctx, -96*time.Hour)
 	require.NoError(t, err)
 	assert.Empty(t, res.Dropped)
 	assert.Len(t, f.partitionsOf("runs"), 4)
 
-	missing, err := f.store.MissingPartitions(ctx, 5)
+	missing, err := f.store.MissingPartitions(ctx, 6)
 	require.NoError(t, err)
-	assert.Len(t, missing, 6, "days 4 and 5 for each table")
+	assert.Len(t, missing, 6, "days 5 and 6 for each table")
 
 	_, err = other.Exec(ctx, `SELECT pg_advisory_unlock($1)`, int64(0x72756e636f696c01))
 	require.NoError(t, err)
 
-	created, err = f.store.CreatePartitions(ctx, 5)
+	created, err = f.store.CreatePartitions(ctx, 6)
 	require.NoError(t, err)
 	assert.Len(t, created, 6)
 }

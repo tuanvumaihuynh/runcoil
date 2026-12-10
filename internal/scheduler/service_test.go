@@ -352,8 +352,10 @@ func TestConfigValidate(t *testing.T) {
 		{name: "events", modify: func(c *Config) { c.EventProcessInterval = 0 }, want: "event process interval must be greater than 0"},
 		{name: "lost attempts negative", modify: func(c *Config) { c.MaxLostAttempts = -1 }, want: "max lost attempts must be between 0 and 100"},
 		{name: "lost attempts too many", modify: func(c *Config) { c.MaxLostAttempts = 101 }, want: "max lost attempts must be between 0 and 100"},
-		{name: "retention under a day", modify: func(c *Config) { c.RetentionMaxAge = 23 * time.Hour }, want: "retention max age must be at least 24h0m0s"},
-		{name: "retention interval", modify: func(c *Config) { c.RetentionInterval = 0 }, want: "retention interval must be greater than 0"},
+		{name: "retention under a day", modify: func(c *Config) { c.RetentionMaxAge = 23 * time.Hour }, want: "retention max age must be between 24h0m0s and 87600h0m0s"},
+		{name: "retention interval", modify: func(c *Config) { c.RetentionInterval = 0 }, want: "retention interval must be greater than 0 and at most 24h0m0s"},
+		{name: "retention over ten years", modify: func(c *Config) { c.RetentionMaxAge = 87601 * time.Hour }, want: "retention max age must be between 24h0m0s and 87600h0m0s"},
+		{name: "retention interval over a day", modify: func(c *Config) { c.RetentionInterval = 25 * time.Hour }, want: "retention interval must be greater than 0 and at most 24h0m0s"},
 	}
 
 	for _, tt := range tests {

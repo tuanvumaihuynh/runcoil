@@ -83,6 +83,6 @@ worker.NewTask("send-receipt", runcoil.HandlerFunc(sendReceipt),
 
 Names and keys must be valid UTF-8 with no NUL byte.
 
-The server keeps an Event for 30 days, the setting `retention.max-age`, so a wait finds no Event older than that.
+The server keeps an Event for at least 30 days, the setting `retention.max-age`. It drops Events a whole UTC day at a time, so an Event can stay up to a day longer, and a wait can still find it until then.
 
 The server looks for new Events every 100 milliseconds. The server setting `scheduler.event-process-interval` changes that. See [Server configuration](/reference/server-configuration/#scheduler).

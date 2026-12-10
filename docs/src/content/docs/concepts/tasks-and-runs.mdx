@@ -93,4 +93,4 @@ The server stores `runcoil.Retry`, `runcoil.StartDeadline`, and `runcoil.Timeout
 
 ## Retention
 
-The server keeps a Run, its Steps, and its output for 30 days after the Run was created, then deletes them. A Run that has not ended by then stays until it ends. The server setting `retention.max-age` changes the time. See [Server configuration](/reference/server-configuration/#retention).
+The server keeps a Run, its Steps, and its output for at least 30 days after the Run was created. It deletes Runs a whole UTC day at a time, by the day the Run was created, so a Run can stay up to a day longer. A Step goes with its Run, whenever the Step was written. A Run that has not ended by then stays until it ends. The server setting `retention.max-age` changes the time. See [Server configuration](/reference/server-configuration/#retention).

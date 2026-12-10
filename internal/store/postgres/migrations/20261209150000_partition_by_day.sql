@@ -63,30 +63,32 @@ CREATE TABLE events (
 
 CREATE INDEX events_project_id_name_key_created_at_idx ON events (project_id, name, key, created_at);
 
+-- The previous migration bounds each table below the cutover and validates it, so the
+-- attach needs no scan while this transaction holds the tables. The days are counted in
+-- UTC on timestamps without a time zone, whatever the session's TimeZone.
 -- +goose StatementBegin
 DO $$
 DECLARE
-    tomorrow timestamptz := date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' + interval '1 day';
-    cutover  uuid := (lpad(to_hex((extract(epoch FROM tomorrow) * 1000)::bigint), 12, '0') || repeat('0', 20))::uuid;
-    t        record;
-    day      timestamptz;
-    lo       uuid;
-    hi       uuid;
+    cutover uuid := (SELECT (regexp_match(pg_get_constraintdef(oid), '([0-9a-f-]{36})'))[1]::uuid
+                     FROM pg_constraint WHERE conname = 'runs_bound_check');
+    first   timestamp := to_timestamp(('x' || substr(replace(cutover::text, '-', ''), 1, 12))::bit(48)::bigint / 1000.0)
+                         AT TIME ZONE 'UTC';
+    t       record;
+    day     timestamp;
+    lo      uuid;
+    hi      uuid;
 BEGIN
-    FOR t IN SELECT * FROM (VALUES ('runs', 'id'), ('steps', 'run_id'), ('events', 'id')) AS v (name, key) LOOP
-        EXECUTE format('ALTER TABLE %I ADD CONSTRAINT %I CHECK (%I < %L) NOT VALID',
-                       t.name || '_legacy', t.name || '_legacy_bound_check', t.key, cutover);
-        EXECUTE format('ALTER TABLE %I VALIDATE CONSTRAINT %I', t.name || '_legacy', t.name || '_legacy_bound_check');
+    FOR t IN SELECT * FROM (VALUES ('runs'), ('steps'), ('events')) AS v (name) LOOP
         EXECUTE format('ALTER TABLE %I ATTACH PARTITION %I FOR VALUES FROM (MINVALUE) TO (%L)',
                        t.name, t.name || '_legacy', cutover);
-        EXECUTE format('ALTER TABLE %I DROP CONSTRAINT %I', t.name || '_legacy', t.name || '_legacy_bound_check');
+        EXECUTE format('ALTER TABLE %I DROP CONSTRAINT %I', t.name || '_legacy', t.name || '_bound_check');
 
         FOR i IN 0..2 LOOP
-            day := tomorrow + i * interval '1 day';
+            day := first + i * interval '1 day';
             lo := (lpad(to_hex((extract(epoch FROM day) * 1000)::bigint), 12, '0') || repeat('0', 20))::uuid;
             hi := (lpad(to_hex((extract(epoch FROM day + interval '1 day') * 1000)::bigint), 12, '0') || repeat('0', 20))::uuid;
             EXECUTE format('CREATE TABLE %I PARTITION OF %I FOR VALUES FROM (%L) TO (%L)',
-                           t.name || '_p' || to_char(day AT TIME ZONE 'UTC', 'YYYYMMDD'), t.name, lo, hi);
+                           t.name || '_p' || to_char(day, 'YYYYMMDD'), t.name, lo, hi);
         END LOOP;
     END LOOP;
 END

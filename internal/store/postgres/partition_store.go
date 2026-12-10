@@ -212,6 +212,12 @@ func (s *Store) DropExpiredPartitions(ctx context.Context, maxAge time.Duration)
 			return err
 		}
 
+		// UUIDv7 keys start in 1970: a cutoff before then has no key, and would wrap to a
+		// key above today's.
+		if cutoff.Before(time.Unix(0, 0)) {
+			return nil
+		}
+
 		// runs and steps share their days and their check, so a day is checked once.
 		inUse := map[inUseKey]bool{}
 		var errs []error

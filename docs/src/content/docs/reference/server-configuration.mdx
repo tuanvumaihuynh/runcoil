@@ -88,10 +88,10 @@ The server does not read a `.env` file. A duration is a Go duration, such as `10
 
 | Flag | Environment variable | Default | Meaning |
 | --- | --- | --- | --- |
-| `--retention.max-age` | `RETENTION_MAX_AGE` | `720h` | How long Runs, their Steps, and Events are kept, counted from their creation. At least `24h`, and at least `idempotency.window` |
-| `--retention.interval` | `RETENTION_INTERVAL` | `1h` | How often the server makes the storage of the next days and drops the expired days |
+| `--retention.max-age` | `RETENTION_MAX_AGE` | `720h` | How long Runs, their Steps, and Events are kept at least: a Run and its Steps from the Run's creation, an Event from its own. At least `24h` and `idempotency.window`, at most `87600h` |
+| `--retention.interval` | `RETENTION_INTERVAL` | `1h` | How often the server makes the storage of the next days and drops the expired days. At most `24h` |
 
-The server stores Runs, Steps, and Events in one PostgreSQL partition per UTC day, and drops a whole day once it is older than `retention.max-age`. A day that still holds a Run that has not ended, or an Event that the server has not processed, stays until they are done.
+The server stores Runs, Steps, and Events in one PostgreSQL partition per UTC day, and drops a whole day once all of it is older than `retention.max-age`, so a row can stay up to a day longer. Steps sit in the day of their Run. A day that still holds a Run that has not ended, or an Event that the server has not processed, stays until they are done.
 
 ### Dashboard users
 

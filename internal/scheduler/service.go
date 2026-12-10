@@ -36,6 +36,13 @@ const partitionDaysNeeded = 1
 // minRetentionMaxAge keeps at least one whole day of partitions.
 const minRetentionMaxAge = 24 * time.Hour
 
+// maxRetentionMaxAge keeps the cutoff of a pass far after 1970, where UUIDv7 keys start.
+const maxRetentionMaxAge = 10 * 365 * 24 * time.Hour
+
+// maxRetentionInterval keeps a pass at least once a day, well within the days whose
+// partitions a pass makes ahead: a server that went longer would meet a day with none.
+const maxRetentionInterval = 24 * time.Hour
+
 // Config is how often each job of the scheduler runs, and what the reaper allows.
 type Config struct {
 	RequeueDelayedRunsInterval time.Duration
@@ -113,12 +120,12 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("max lost attempts must be between 0 and %d", maxLostAttemptsCap)
 	}
 
-	if c.RetentionMaxAge < minRetentionMaxAge {
-		return fmt.Errorf("retention max age must be at least %s", minRetentionMaxAge)
+	if c.RetentionMaxAge < minRetentionMaxAge || c.RetentionMaxAge > maxRetentionMaxAge {
+		return fmt.Errorf("retention max age must be between %s and %s", minRetentionMaxAge, maxRetentionMaxAge)
 	}
 
-	if c.RetentionInterval <= 0 {
-		return errors.New("retention interval must be greater than 0")
+	if c.RetentionInterval <= 0 || c.RetentionInterval > maxRetentionInterval {
+		return fmt.Errorf("retention interval must be greater than 0 and at most %s", maxRetentionInterval)
 	}
 
 	return nil

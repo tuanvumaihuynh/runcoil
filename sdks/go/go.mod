@@ -3,7 +3,7 @@ module github.com/runcoil/runcoil/sdks/go
 go 1.26.0
 
 require (
-	connectrpc.com/connect/v2 v2.0.2
+	connectrpc.com/connect/v2 v2.1.0
 	github.com/runcoil/runcoil/proto v0.1.8
 	github.com/stretchr/testify v1.12.1
 	google.golang.org/protobuf v1.36.12

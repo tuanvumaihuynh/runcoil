@@ -66,7 +66,7 @@ func Sleep(ctx context.Context, id string, d time.Duration) error {
 	}
 
 	st.Suspend(ctx, runstate.Suspension{StepID: stepID, Sleep: &d})
-	runstate.Unwind()
+	runstate.Abort()
 
 	return nil
 }
@@ -126,7 +126,7 @@ func WaitForEvent[T any](ctx context.Context, id string, m Match, timeout time.D
 	}
 
 	st.Suspend(ctx, runstate.Suspension{StepID: stepID, Wait: wait})
-	runstate.Unwind()
+	runstate.Abort()
 
 	return zero, nil
 }
@@ -163,7 +163,7 @@ func SendEvent(ctx context.Context, id string, e Event) (string, error) {
 
 		rec, ok = st.Send(ctx, runstate.SendRequest{StepID: stepID, EventName: e.Name, EventKey: e.Key, Payload: payload})
 		if !ok || !st.Open() {
-			runstate.Unwind()
+			runstate.Abort()
 		}
 
 		st.Store(stepID, rec)

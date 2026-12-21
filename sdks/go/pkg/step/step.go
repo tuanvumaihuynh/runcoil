@@ -95,7 +95,7 @@ func Do[T any](ctx context.Context, id string, fn func(ctx context.Context) (T, 
 
 	if !st.Open() {
 		// The attempt ended while fn ran. Whatever fn returned is not reported.
-		runstate.Unwind()
+		runstate.Abort()
 	}
 
 	if out.panicked {
@@ -116,7 +116,7 @@ func Do[T any](ctx context.Context, id string, fn func(ctx context.Context) (T, 
 	if !ok || !st.Open() {
 		// The attempt ended while the Step was reported, or the Step will be tried again
 		// in a later attempt: the code after it must not run.
-		runstate.Unwind()
+		runstate.Abort()
 	}
 
 	st.Store(stepID, rec)
@@ -146,10 +146,10 @@ func checkID(id string) error {
 	return nil
 }
 
-// nextStepID unwinds when the attempt is over, and returns the ID the Step is stored under.
+// nextStepID aborts when the attempt is over, and returns the ID the Step is stored under.
 func nextStepID(ctx context.Context, st *runstate.State, id string) (string, error) {
 	if !st.Open() {
-		runstate.Unwind()
+		runstate.Abort()
 	}
 
 	stepID := st.StepID(id)
@@ -189,7 +189,7 @@ type outcome[T any] struct {
 func call[T any](ctx context.Context, fn func(ctx context.Context) (T, error)) (out outcome[T]) {
 	defer func() {
 		if r := recover(); r != nil {
-			if runstate.IsUnwind(r) {
+			if runstate.IsAbort(r) {
 				panic(r)
 			}
 

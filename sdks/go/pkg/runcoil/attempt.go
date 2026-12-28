@@ -119,12 +119,13 @@ func (a *attempt) end() bool {
 }
 
 // endUnlessTimedOut ends the attempt as end does, unless it timed out: that attempt
-// stays claimable, so its handler can still answer the cancel.
-func (a *attempt) endUnlessTimedOut() {
+// stays claimable, so its handler can still answer the cancel. It reports whether the
+// attempt has ended.
+func (a *attempt) endUnlessTimedOut() bool {
 	a.mu.Lock()
 	if a.timedOut {
 		a.mu.Unlock()
-		return
+		return false
 	}
 
 	a.claimed = true
@@ -132,6 +133,8 @@ func (a *attempt) endUnlessTimedOut() {
 	a.mu.Unlock()
 
 	a.cancel(nil)
+
+	return true
 }
 
 func (a *attempt) lease() *runcoilv1.Lease {
@@ -277,6 +280,8 @@ func (w *Worker) report(a *attempt, req *runcoilv1.CompleteRunRequest) bool {
 		a.logger.InfoContext(ctx, "run result refused after the attempt ended", slog.Any("error", err))
 	default:
 		a.logger.ErrorContext(ctx, "report run result failed", slog.Any("error", err))
+		a.end()
+		w.relisten()
 	}
 
 	return false
@@ -403,7 +408,9 @@ func (w *Worker) recordStep(a *attempt, r runstate.StepReport) (runstate.Record,
 	rec := resp.GetRecord()
 	if rec == nil {
 		logger.ErrorContext(a.ctx, "step report answered without a record; attempt ended")
-		a.end()
+		if a.endUnlessTimedOut() {
+			w.relisten()
+		}
 
 		return runstate.Record{}, false
 	}
@@ -453,6 +460,11 @@ func (w *Worker) stepCallFailed(a *attempt, logger *slog.Logger, session string,
 			fmt.Sprintf("the server refused the report of step %q: %s", stepID, refusal(err)), ""))
 	default:
 		logger.ErrorContext(a.ctx, "step report failed; attempt ended", slog.Any("error", err))
+		if a.endUnlessTimedOut() {
+			w.relisten()
+		}
+
+		return
 	}
 
 	a.endUnlessTimedOut()

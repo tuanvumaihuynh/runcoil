@@ -23,6 +23,9 @@ const (
 	silentBeats = 3
 )
 
+// errReportGivenUp is what listenOnce returns when relisten ended its stream.
+var errReportGivenUp = errors.New("a report was given up")
+
 // listenLoop keeps a Listen stream open until ctx ends. Each time the stream ends it
 // waits, then opens a new one. The wait is the reconnect backoff: it grows while
 // attempts fail, and it is reset as soon as the server answers anything, which also
@@ -49,6 +52,8 @@ func (w *Worker) listenLoop(ctx context.Context, done chan<- struct{}) {
 		switch {
 		case err == nil:
 			w.logger.DebugContext(ctx, "listen stream ended by the server")
+		case errors.Is(err, errReportGivenUp):
+			w.logger.DebugContext(ctx, "listen stream ended to give back a run", slog.Any("error", err))
 		case errors.Is(err, errSessionEnded) || errorCode(err) == runcoilv1.ErrorCode_ERROR_CODE_UNAUTHENTICATED:
 			w.logger.DebugContext(ctx, "session ended; registering again", slog.Any("error", err))
 
@@ -103,8 +108,8 @@ func (w *Worker) pause(ctx context.Context, d time.Duration) (running, answered 
 func (w *Worker) listenOnce(ctx context.Context) (bool, error) {
 	silence := silentBeats * w.heartbeatInterval()
 
-	streamCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	streamCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
 
 	w.mu.Lock()
 	w.streamCancel = cancel
@@ -113,13 +118,17 @@ func (w *Worker) listenOnce(ctx context.Context) (bool, error) {
 	var stalled atomic.Bool
 	watchdog := time.AfterFunc(silence, func() {
 		stalled.Store(true)
-		cancel()
+		cancel(nil)
 	})
 	defer watchdog.Stop()
 
 	running := w.runningLeases()
 	stream, err := w.rpc.Listen(streamCtx, &runcoilv1.ListenRequest{Running: running})
 	if err != nil {
+		if errors.Is(context.Cause(streamCtx), errReportGivenUp) {
+			return false, errReportGivenUp
+		}
+
 		return false, fmt.Errorf("open listen: %w", err)
 	}
 	defer func() { _ = stream.Close() }()
@@ -153,6 +162,10 @@ func (w *Worker) listenOnce(ctx context.Context) (bool, error) {
 		return received, errSessionEnded
 	}
 
+	if errors.Is(context.Cause(streamCtx), errReportGivenUp) {
+		return received, errReportGivenUp
+	}
+
 	if stalled.Load() {
 		return received, fmt.Errorf("listen stream silent for %s", silence)
 	}
@@ -162,6 +175,19 @@ func (w *Worker) listenOnce(ctx context.Context) (bool, error) {
 	}
 
 	return received, nil
+}
+
+// relisten ends the open Listen stream after an attempt whose report was given up. The
+// server may still hold the attempt's lease for this worker; the next Listen does not
+// report it, so the server puts the Run back in the queue. The attempt must have ended
+// first, or that Listen could still report it.
+func (w *Worker) relisten() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	if w.streamCancel != nil {
+		w.streamCancel(errReportGivenUp)
+	}
 }
 
 // handle acts on one message from the Listen stream. A keepalive carries nothing; its

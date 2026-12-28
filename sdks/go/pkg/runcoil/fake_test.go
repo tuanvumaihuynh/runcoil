@@ -336,10 +336,10 @@ func codedError(t *testing.T, code connect.Code, errCode runcoilv1.ErrorCode, ms
 
 // startWorker starts a worker of the app "shop" on the fake, with the given Tasks, and
 // shuts it down when the test ends.
-func startWorker(t *testing.T, url string, tasks map[string]Handler) *Worker {
+func startWorker(t *testing.T, url string, tasks map[string]Handler, opts ...ClientOption) *Worker {
 	t.Helper()
 
-	client, err := NewClient(URL(url), APIKey(testAPIKey))
+	client, err := NewClient(append([]ClientOption{URL(url), APIKey(testAPIKey)}, opts...)...)
 	require.NoError(t, err)
 
 	w, err := NewWorker(client, "shop", Slots(2))

@@ -157,7 +157,7 @@ func (w *Worker) endSession(ctx context.Context, session string, err error) bool
 	w.logger.InfoContext(ctx, "worker session ended; registering again", slog.Any("error", err))
 	w.sessionEnded.Store(true)
 	if w.streamCancel != nil {
-		w.streamCancel()
+		w.streamCancel(errSessionEnded)
 	}
 
 	return true

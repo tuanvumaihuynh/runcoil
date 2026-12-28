@@ -332,22 +332,22 @@ func TestAGivenUpStepReportGivesTheRunBack(t *testing.T) {
 
 			var logs bytes.Buffer
 			release := make(chan struct{})
-			otherStarted := make(chan struct{})
 			w := startWorker(t, url, map[string]Handler{
 				"order": HandlerFunc(func(ctx context.Context, _ orderInput) (orderOutput, error) {
 					_, err := step.Do(ctx, "charge", func(context.Context) (int, error) { return 1, nil })
 					return orderOutput{}, err
 				}),
-				"other": HandlerFunc(func(context.Context, orderInput) (orderOutput, error) {
-					close(otherStarted)
-					<-release
+				"other": HandlerFunc(func(ctx context.Context, _ orderInput) (orderOutput, error) {
+					select {
+					case <-release:
+					case <-ctx.Done():
+					}
 
 					return orderOutput{}, nil
 				}),
 			}, Logger(slog.New(slog.NewTextHandler(&logs, nil))))
 
 			st.send <- assignMsg("run-2", 1, "other", `{}`)
-			<-otherStarted
 			st.send <- assignMsg("run-1", 1, "order", `{}`)
 
 			requireRelisten(t, f)
@@ -377,19 +377,19 @@ func TestAGivenUpRunResultGivesTheRunBack(t *testing.T) {
 
 	var logs bytes.Buffer
 	release := make(chan struct{})
-	otherStarted := make(chan struct{})
 	w := startWorker(t, url, map[string]Handler{
 		"order": HandlerFunc(func(context.Context, orderInput) (orderOutput, error) { return orderOutput{}, nil }),
-		"other": HandlerFunc(func(context.Context, orderInput) (orderOutput, error) {
-			close(otherStarted)
-			<-release
+		"other": HandlerFunc(func(ctx context.Context, _ orderInput) (orderOutput, error) {
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
 
 			return orderOutput{}, nil
 		}),
 	}, Logger(slog.New(slog.NewTextHandler(&logs, nil))))
 
 	st.send <- assignMsg("run-2", 1, "other", `{}`)
-	<-otherStarted
 	st.send <- assignMsg("run-1", 1, "order", `{}`)
 
 	requireRelisten(t, f)

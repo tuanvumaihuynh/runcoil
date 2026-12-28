@@ -3,7 +3,6 @@ import { Link } from "@tanstack/react-router";
 import type { components } from "@/api/schema";
 import { createDataTableColumnHelper } from "@/components/data-table";
 import { RelativeTime } from "@/components/relative-time";
-import { Badge } from "@/components/ui/badge";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { RunStatusTooltip, StatusLabel } from "@/features/runs/components/run-status";
 import { runStatusLabels, runStatusTones } from "@/features/runs/status";
@@ -20,24 +19,26 @@ export function tasksColumns(projectId: string, now: Date) {
     columnHelper.display({
       id: "task",
       header: "Task",
-      cell: ({ row }) => (
-        <Link
-          to="/projects/$projectId/tasks/$taskId"
-          params={{ projectId, taskId: row.original.id }}
-          className="font-medium hover:underline"
-        >
-          {row.original.name}
-        </Link>
-      ),
-    }),
-    columnHelper.display({
-      id: "app",
-      header: "App",
-      cell: ({ row }) => (
-        <Badge variant="outline" className="font-mono font-normal">
-          {row.original.app}
-        </Badge>
-      ),
+      cell: ({ row }) => {
+        const { id, app, name, liveWorkerCount, lastRegisteredAt } = row.original;
+
+        return (
+          <div className="flex flex-col items-start gap-1">
+            <Link
+              to="/projects/$projectId/tasks/$taskId"
+              params={{ projectId, taskId: id }}
+              title={`${app} / ${name}`}
+              className="max-w-80 truncate hover:underline"
+            >
+              <span className="text-muted-foreground">{app} / </span>
+              <span className="font-medium">{name}</span>
+            </Link>
+            {liveWorkerCount === 0 && (
+              <NoWorkerBadge since={formatTimeAgo(lastRegisteredAt, now)} />
+            )}
+          </div>
+        );
+      },
     }),
     columnHelper.display({
       id: "schedule",
@@ -51,10 +52,9 @@ export function tasksColumns(projectId: string, now: Date) {
         return (
           <Tooltip>
             <TooltipTrigger asChild>
-              <span>
-                {cronWords(schedule.cron)}
+              <span className="inline-flex flex-col items-start">
+                <span>{cronWords(schedule.cron)}</span>
                 <span className="text-muted-foreground">
-                  {" · "}
                   {schedule.pausedAt !== undefined ? (
                     "Paused"
                   ) : new Date(schedule.nextTickAt) <= now ? (
@@ -87,7 +87,7 @@ export function tasksColumns(projectId: string, now: Date) {
         }
 
         return (
-          <span className="flex items-center gap-2">
+          <div className="flex flex-col items-start">
             {/* The link is the tab stop, so it opens the status hint. */}
             <RunStatusTooltip status={lastRun.status}>
               <Link
@@ -107,20 +107,9 @@ export function tasksColumns(projectId: string, now: Date) {
               past
               className="text-muted-foreground"
             />
-          </span>
+          </div>
         );
       },
-    }),
-    columnHelper.display({
-      id: "workers",
-      header: () => <div className="text-right">Workers</div>,
-      cell: ({ row }) => (
-        <div className="flex justify-end">
-          {row.original.liveWorkerCount === 0 && (
-            <NoWorkerBadge since={formatTimeAgo(row.original.lastRegisteredAt, now)} />
-          )}
-        </div>
-      ),
     }),
   ];
 }

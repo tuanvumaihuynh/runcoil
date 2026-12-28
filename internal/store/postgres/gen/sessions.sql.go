@@ -70,6 +70,7 @@ WHERE token_hash IN (
     FROM sessions
     WHERE expires_at <= now() OR last_seen_at <= now() - $1::interval
     LIMIT $2::integer
+    FOR UPDATE SKIP LOCKED
 )
 `
 
@@ -78,6 +79,7 @@ type SessionDeleteEndedParams struct {
 	BatchSize   int32
 }
 
+// FOR UPDATE checks the row again, so a session that a request just touched stays.
 func (q *Queries) SessionDeleteEnded(ctx context.Context, db DBTX, arg SessionDeleteEndedParams) (int64, error) {
 	result, err := db.Exec(ctx, sessionDeleteEnded, arg.MaxInactive, arg.BatchSize)
 	if err != nil {

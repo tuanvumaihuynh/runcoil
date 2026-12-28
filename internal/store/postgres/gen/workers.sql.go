@@ -83,6 +83,7 @@ WHERE id IN (
     FROM workers
     WHERE ended_at IS NOT NULL AND ended_at < now() - $1::interval
     LIMIT $2::integer
+    FOR UPDATE SKIP LOCKED
 )
 `
 

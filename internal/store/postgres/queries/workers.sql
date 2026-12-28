@@ -113,4 +113,5 @@ WHERE id IN (
     FROM workers
     WHERE ended_at IS NOT NULL AND ended_at < now() - @max_age::interval
     LIMIT @batch_size::integer
+    FOR UPDATE SKIP LOCKED
 );

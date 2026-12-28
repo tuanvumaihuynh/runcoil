@@ -55,6 +55,37 @@ func TestIntegrationDeleteEndedSessions(t *testing.T) {
 	assert.Equal(t, 1, f.count(`SELECT count(*) FROM sessions`))
 }
 
+func TestIntegrationDeleteEndedSessionsKeepsOneBeingRefreshed(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test")
+	}
+
+	ctx := context.Background()
+	f := newFixture(t)
+	f.exec(`INSERT INTO sessions (token_hash, user_id, last_seen_at, expires_at)
+	        SELECT 'a', id, now() - interval '2 hours', now() + interval '1 day' FROM users`)
+
+	tx, err := f.pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	_, err = tx.Exec(ctx, `UPDATE sessions SET last_seen_at = now()`)
+	require.NoError(t, err)
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.store.DeleteEndedSessions(ctx, time.Hour, 10)
+		done <- err
+	}()
+
+	// Long enough for the delete to reach the locked row before the refresh commits.
+	time.Sleep(200 * time.Millisecond)
+	require.NoError(t, tx.Commit(ctx))
+	require.NoError(t, <-done)
+
+	assert.Equal(t, 1, f.count(`SELECT count(*) FROM sessions`))
+}
+
 func TestIntegrationDeleteEndedWorkers(t *testing.T) {
 	if testing.Short() {
 		t.Skip("integration test")

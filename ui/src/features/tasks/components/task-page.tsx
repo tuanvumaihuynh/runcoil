@@ -1,4 +1,4 @@
-import { TriangleAlert } from "lucide-react";
+import { Archive, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import type { ReactNode } from "react";
 
@@ -8,7 +8,7 @@ import { IdChip } from "@/components/id-chip";
 import { NotFound } from "@/components/not-found";
 import { PageHeader } from "@/components/page-header";
 import { RelativeTime } from "@/components/relative-time";
-import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -16,6 +16,7 @@ import { RunStatusFilter } from "@/features/runs/components/run-status-filter";
 import { StatusLabel } from "@/features/runs/components/run-status";
 import { RunsTable } from "@/features/runs/components/runs-table";
 import type { RunStatus } from "@/features/runs/status";
+import { waitingRunsText } from "@/features/tasks/archived-text";
 import { InvokeTaskDialog } from "@/features/tasks/components/invoke-task-dialog";
 import { cronWords } from "@/features/tasks/cron";
 import { delaysText, maxAttemptsText, retrySummary } from "@/features/tasks/retry-text";
@@ -40,8 +41,20 @@ const overlapLabels: Record<TaskSchedule["overlap"], string> = {
   allow: "Start on every tick",
 };
 
-function RunsEmpty({ schedule, now }: { schedule: TaskSchedule | undefined; now: Date }) {
+function RunsEmpty({
+  schedule,
+  archived,
+  now,
+}: {
+  schedule: TaskSchedule | undefined;
+  archived: boolean;
+  now: Date;
+}) {
   const definition = "A Run is one execution of this Task.";
+
+  if (archived) {
+    return <>{definition} It is archived, so none starts.</>;
+  }
 
   if (schedule === undefined) {
     return (
@@ -202,7 +215,7 @@ export function TaskPage({ project, taskId }: TaskPageProps) {
     );
   }
 
-  const { schedule } = task;
+  const { schedule, archivedAt } = task;
   const noWorkerSince = noLiveWorkerSince(
     { liveWorkerCount: task.workers.length, lastRegisteredAt: task.lastRegisteredAt },
     now,
@@ -221,6 +234,7 @@ export function TaskPage({ project, taskId }: TaskPageProps) {
         describeInTooltip
         trailing={<IdChip id={task.id} />}
         actions={
+          archivedAt === undefined &&
           hasPermission(project.permissions, "tasks:invoke") && (
             <InvokeTaskDialog projectId={projectId} task={task} />
           )
@@ -244,7 +258,18 @@ export function TaskPage({ project, taskId }: TaskPageProps) {
         }
       />
 
-      {noWorkerSince !== undefined && (
+      {archivedAt !== undefined && (
+        <Alert role="note">
+          <Archive />
+          <AlertTitle>Archived {formatDateTime(archivedAt)}</AlertTitle>
+          <AlertDescription>
+            No Worker registers this Task any more, so its schedule and Event triggers are off. It
+            comes back when a Worker registers it again. {waitingRunsText(task.waitingRunCount)}
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {archivedAt === undefined && noWorkerSince !== undefined && (
         // A note, not an alert: its age changes with the clock and should not interrupt a screen
         // reader each time.
         <Alert role="note">
@@ -268,7 +293,9 @@ export function TaskPage({ project, taskId }: TaskPageProps) {
             filter={{ taskId, status }}
             showTask={false}
             emptyMessage={
-              status === undefined ? <RunsEmpty schedule={schedule} now={now} /> : undefined
+              status === undefined ? (
+                <RunsEmpty schedule={schedule} archived={archivedAt !== undefined} now={now} />
+              ) : undefined
             }
           />
         </section>

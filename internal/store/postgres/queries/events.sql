@@ -22,13 +22,15 @@ LIMIT 1;
 
 -- name: EventInboxTake :many
 -- At most @batch_size Events to process, oldest first. Another processor skips them.
-DELETE FROM event_inbox
-WHERE event_id IN (
+-- MATERIALIZED as in IdempotencyKeyDeleteExpired.
+WITH batch AS MATERIALIZED (
     SELECT event_id FROM event_inbox
     ORDER BY event_id
     LIMIT @batch_size::integer
     FOR UPDATE SKIP LOCKED
 )
+DELETE FROM event_inbox
+WHERE event_id IN (SELECT event_id FROM batch)
 RETURNING event_id;
 
 -- name: EventKeysLock :exec

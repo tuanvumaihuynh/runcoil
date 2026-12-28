@@ -12,15 +12,15 @@ import (
 )
 
 const delayedPromoteDue = `-- name: DelayedPromoteDue :many
-WITH due AS (
+WITH batch AS MATERIALIZED (
+    SELECT run_id FROM run_delayed
+    WHERE ready_at <= now()
+    ORDER BY ready_at
+    LIMIT $1::integer
+    FOR UPDATE SKIP LOCKED
+), due AS (
     DELETE FROM run_delayed
-    WHERE run_id IN (
-        SELECT run_id FROM run_delayed
-        WHERE ready_at <= now()
-        ORDER BY ready_at
-        LIMIT $1::integer
-        FOR UPDATE SKIP LOCKED
-    )
+    WHERE run_id IN (SELECT run_id FROM batch)
     RETURNING run_id, project_id, task_id, ready_at, retry_step_id, retry_count, lost_count,
               start_deadline_at
 )
@@ -33,6 +33,7 @@ RETURNING run_id
 `
 
 // Moves at most @batch_size Runs whose wait is over to run_queue, oldest first.
+// MATERIALIZED as in IdempotencyKeyDeleteExpired.
 func (q *Queries) DelayedPromoteDue(ctx context.Context, db DBTX, batchSize int32) ([]uuid.UUID, error) {
 	rows, err := db.Query(ctx, delayedPromoteDue, batchSize)
 	if err != nil {

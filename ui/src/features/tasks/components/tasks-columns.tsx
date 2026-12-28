@@ -20,7 +20,7 @@ export function tasksColumns(projectId: string, now: Date) {
       id: "task",
       header: "Task",
       cell: ({ row }) => {
-        const { id, app, name, liveWorkerCount, lastRegisteredAt } = row.original;
+        const { id, app, name, liveWorkerCount, lastRegisteredAt, archivedAt } = row.original;
 
         return (
           <div className="flex flex-col items-start gap-1">
@@ -33,7 +33,12 @@ export function tasksColumns(projectId: string, now: Date) {
               <span className="text-muted-foreground">{app} / </span>
               <span className="font-medium">{name}</span>
             </Link>
-            {liveWorkerCount === 0 && (
+            {archivedAt !== undefined && (
+              <span className="text-muted-foreground">
+                Archived <RelativeTime value={archivedAt} now={now} past />
+              </span>
+            )}
+            {archivedAt === undefined && liveWorkerCount === 0 && (
               <NoWorkerBadge since={formatTimeAgo(lastRegisteredAt, now)} />
             )}
           </div>

@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { DataTable } from "@/components/data-table";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useNow } from "@/hooks/use-now";
 import { NoWorkerSummary } from "@/features/tasks/components/no-worker-badge";
 import { tasksColumns } from "@/features/tasks/components/tasks-columns";
@@ -11,10 +12,12 @@ import { useTasks } from "@/features/tasks/queries";
 
 type TasksPageProps = {
   projectId: string;
+  archived: boolean;
+  onArchivedChange: (archived: boolean) => void;
 };
 
-export function TasksPage({ projectId }: TasksPageProps) {
-  const tasks = useTasks(projectId);
+export function TasksPage({ projectId, archived, onArchivedChange }: TasksPageProps) {
+  const tasks = useTasks(projectId, { archived });
   const now = useNow();
   const navigate = useNavigate();
 
@@ -28,8 +31,24 @@ export function TasksPage({ projectId }: TasksPageProps) {
         title="Tasks"
         description="Browse your Tasks, the functions your Workers register and run."
         describeInTooltip
-        actions={withoutWorker > 0 && <NoWorkerSummary count={withoutWorker} />}
+        actions={!archived && withoutWorker > 0 && <NoWorkerSummary count={withoutWorker} />}
       />
+
+      <ToggleGroup
+        type="single"
+        variant="outline"
+        size="sm"
+        aria-label="Show"
+        value={archived ? "archived" : "active"}
+        onValueChange={(next) => {
+          if (next !== "") {
+            onArchivedChange(next === "archived");
+          }
+        }}
+      >
+        <ToggleGroupItem value="active">Active</ToggleGroupItem>
+        <ToggleGroupItem value="archived">Archived</ToggleGroupItem>
+      </ToggleGroup>
 
       {tasks.isError && tasks.data === undefined ? (
         <div className="flex flex-col items-start gap-3">
@@ -53,17 +72,21 @@ export function TasksPage({ projectId }: TasksPageProps) {
             })
           }
           emptyMessage={
-            <>
-              A Task is a function your Worker registers with Runcoil. Start a Worker and its Tasks
-              appear here.{" "}
-              <Link
-                to="/projects/$projectId/runs"
-                params={{ projectId }}
-                className="text-foreground underline underline-offset-4"
-              >
-                Get started
-              </Link>
-            </>
+            archived ? (
+              "No archived Tasks. A Task you remove from your code moves here."
+            ) : (
+              <>
+                A Task is a function your Worker registers with Runcoil. Start a Worker and its
+                Tasks appear here.{" "}
+                <Link
+                  to="/projects/$projectId/runs"
+                  params={{ projectId }}
+                  className="text-foreground underline underline-offset-4"
+                >
+                  Get started
+                </Link>
+              </>
+            )
           }
         />
       )}

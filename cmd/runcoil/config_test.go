@@ -99,6 +99,23 @@ func TestConfigExampleListsEveryFlag(t *testing.T) {
 	assert.Equal(t, defaults(t), cfg, "config.example.yml must hold the defaults")
 }
 
+func TestDocsShowTheConfigExample(t *testing.T) {
+	example, err := os.ReadFile("config.example.yml")
+	require.NoError(t, err)
+
+	page, err := os.ReadFile("../../docs/src/content/docs/reference/server-configuration.mdx")
+	require.NoError(t, err)
+
+	_, block, ok := strings.Cut(string(page), "## Example file\n")
+	require.True(t, ok, "the page must have an Example file section")
+	_, block, ok = strings.Cut(block, "```yaml\n")
+	require.True(t, ok, "the Example file section must have a yaml block")
+	block, _, ok = strings.Cut(block, "```")
+	require.True(t, ok, "the yaml block must be closed")
+
+	assert.Equal(t, string(example), block, "server-configuration.mdx must show config.example.yml")
+}
+
 func TestEnvExampleListsEveryFlag(t *testing.T) {
 	f, err := os.Open(".env.example")
 	require.NoError(t, err)

@@ -106,18 +106,64 @@ The same pass deletes expired idempotency keys, ended dashboard sessions, and wo
 
 ## Example file
 
+This file lists every setting with its default. Keep only the keys you change.
+
 ```yaml
-auto_migrate: true
+auto_migrate: false
 
 log:
   level: info
-  format: json
+  format: text
 
 postgres:
-  host: db.internal
-  ssl_mode: verify-full
+  host: localhost
+  port: 5432
+  user: postgres
+  password: postgres
+  db: postgres
+  ssl_mode: disable
+  max_conns: 10
+
+api:
+  port: 8080
+  secure_cookie: false
+  swagger: false
+
+dispatcher:
+  port: 7070
+  claim_interval: 100ms
+  heartbeat_interval: 10s
+  worker_ttl: 30s
 
 retry:
-  max_attempts: 6
-  delays: [1s, 5s, 30s]
+  max_attempts: 4
+  delays: [5s, 10s, 30s, 1m, 3m, 10m, 30m, 1h]
+  jitter: 0.2
+
+scheduler:
+  requeue_delayed_runs_interval: 100ms
+  start_deadline_check_interval: 1s
+  dead_worker_check_interval: 5s
+  schedule_check_interval: 1s
+  timeout_check_interval: 1s
+  event_process_interval: 100ms
+
+run:
+  cancel_grace: 30s
+  max_lost_attempts: 5
+
+bootstrap:
+  admin_username: admin
+  admin_password: admin
+
+session:
+  max_lifetime: 720h0m0s
+  max_inactive: 168h0m0s
+
+idempotency:
+  window: 24h0m0s
+
+retention:
+  max_age: 720h0m0s
+  interval: 1h0m0s
 ```

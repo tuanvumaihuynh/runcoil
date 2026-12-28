@@ -8,6 +8,7 @@ on:
       - '!ui/**'
       - 'ui/embed.go'
       - '!docs/**'
+      - 'docs/src/content/docs/reference/server-configuration.mdx'
   push:
     branches: [main]
     paths:
@@ -15,6 +16,7 @@ on:
       - '!ui/**'
       - 'ui/embed.go'
       - '!docs/**'
+      - 'docs/src/content/docs/reference/server-configuration.mdx'
 
 permissions:
   contents: read

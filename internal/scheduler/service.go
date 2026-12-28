@@ -25,6 +25,29 @@ const workerBatchSize = 50
 // maxLostAttemptsCap bounds run.max-lost-attempts.
 const maxLostAttemptsCap = 100
 
+// partitionDaysAhead is how many days after today have their partitions made in advance,
+// so a server that misses passes, or a clock near midnight, never meets a day with none.
+const partitionDaysAhead = 3
+
+// partitionDaysNeeded is how many days after today must have their partitions for the
+// server to start: a write lands in today's partition, or in tomorrow's near midnight.
+const partitionDaysNeeded = 1
+
+// minRetentionMaxAge keeps at least one whole day of partitions.
+const minRetentionMaxAge = 24 * time.Hour
+
+// maxRetentionMaxAge bounds the number of partitions. A claim locks every partition of
+// runs, so with too many of them PostgreSQL runs out of room for locks and claims fail.
+const maxRetentionMaxAge = 120 * 24 * time.Hour
+
+// maxRetentionInterval keeps a pass at least once a day, well within the days whose
+// partitions a pass makes ahead: a server that went longer would meet a day with none.
+const maxRetentionInterval = 24 * time.Hour
+
+// partitionRetryInterval is how often PreparePartitions looks again for partitions that
+// another server is making.
+const partitionRetryInterval = 500 * time.Millisecond
+
 // Config is how often each job of the scheduler runs, and what the reaper allows.
 type Config struct {
 	RequeueDelayedRunsInterval time.Duration
@@ -38,8 +61,10 @@ type Config struct {
 	CancelGrace time.Duration
 	// MaxLostAttempts is how often a Run may lose its worker before it fails with
 	// attempt_lost.
-	MaxLostAttempts int
-	WorkerTTL       time.Duration
+	MaxLostAttempts   int
+	RetentionMaxAge   time.Duration
+	RetentionInterval time.Duration
+	WorkerTTL         time.Duration
 }
 
 // RegisterFlags declares every key with its default and help text.
@@ -60,6 +85,10 @@ func (c *Config) RegisterFlags(fs *pflag.FlagSet) {
 		"How long a worker has to stop a cancelled handler before the server ends the Run itself.")
 	fs.IntVar(&c.MaxLostAttempts, "run.max-lost-attempts", 5,
 		"How often a Run may lose its worker, which stopped while running it, before the Run fails with attempt_lost.")
+	fs.DurationVar(&c.RetentionMaxAge, "retention.max-age", 30*24*time.Hour,
+		"How long Runs and Events are kept, counted from their creation. Steps go with their Run. Runs that have not ended stay.")
+	fs.DurationVar(&c.RetentionInterval, "retention.interval", time.Hour,
+		"How often the partitions of the next days are made and the expired ones dropped.")
 }
 
 // Validate checks the configuration.
@@ -96,6 +125,14 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("max lost attempts must be between 0 and %d", maxLostAttemptsCap)
 	}
 
+	if c.RetentionMaxAge < minRetentionMaxAge || c.RetentionMaxAge > maxRetentionMaxAge {
+		return fmt.Errorf("retention max age must be between %s and %s", minRetentionMaxAge, maxRetentionMaxAge)
+	}
+
+	if c.RetentionInterval <= 0 || c.RetentionInterval > maxRetentionInterval {
+		return fmt.Errorf("retention interval must be greater than 0 and at most %s", maxRetentionInterval)
+	}
+
 	return nil
 }
 
@@ -107,14 +144,16 @@ type Canceller interface {
 // Service does what is due at a time: it moves Runs whose wait in run_delayed is over to
 // the queue, fails queued Runs past their start deadline, ends the sessions of dead
 // workers, makes the Runs of schedules whose tick has come, cancels attempts past their
-// timeout, and resumes the Runs whose Event came or whose wait timed out. Each batch locks its rows with SKIP LOCKED, so several servers can run
-// one each.
+// timeout, and resumes the Runs whose Event came or whose wait timed out. Each batch locks
+// its rows with SKIP LOCKED, so several servers can run one each. Apart from those jobs it
+// keeps the daily partitions: it makes the next days and drops the expired ones.
 type Service struct {
-	cfg         Config
-	logger      *slog.Logger
-	runStore    store.RunStore
-	workerStore store.WorkerStore
-	canceller   Canceller
+	cfg            Config
+	logger         *slog.Logger
+	runStore       store.RunStore
+	workerStore    store.WorkerStore
+	partitionStore store.PartitionStore
+	canceller      Canceller
 
 	running  atomic.Bool
 	stopped  chan struct{}
@@ -130,16 +169,68 @@ func New(
 	logger *slog.Logger,
 	runStore store.RunStore,
 	workerStore store.WorkerStore,
+	partitionStore store.PartitionStore,
 	canceller Canceller,
 ) *Service {
 	return &Service{
-		cfg:         cfg,
-		logger:      logger,
-		runStore:    runStore,
-		workerStore: workerStore,
-		canceller:   canceller,
-		stopped:     make(chan struct{}),
+		cfg:            cfg,
+		logger:         logger,
+		runStore:       runStore,
+		workerStore:    workerStore,
+		partitionStore: partitionStore,
+		canceller:      canceller,
+		stopped:        make(chan struct{}),
 	}
+}
+
+// PreparePartitions makes the partitions of today and the next days that do not exist yet.
+// main calls it at boot, before any Run or Event can be written. It fails only when today
+// or tomorrow has no partition: a failure on the days after is logged, and the retention
+// pass tries again. While another server holds the partition lock, it waits for that server
+// to make them, or for the lock.
+func (s *Service) PreparePartitions(ctx context.Context) error {
+	for waiting := false; ; waiting = true {
+		createErr := s.createPartitions(ctx)
+		if createErr != nil {
+			s.logger.WarnContext(ctx, "create partitions failed", slog.Any("error", createErr))
+		}
+
+		missing, err := s.partitionStore.MissingPartitions(ctx, partitionDaysNeeded)
+		if err != nil {
+			return fmt.Errorf("find missing partitions: %w", err)
+		}
+
+		if len(missing) == 0 {
+			return nil
+		}
+
+		if createErr != nil {
+			return fmt.Errorf("partitions missing for today or tomorrow: %v: %w", missing, createErr)
+		}
+
+		if !waiting {
+			s.logger.InfoContext(ctx, "waiting for another server to make partitions", slog.Any("partitions", missing))
+		}
+
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("wait for partitions %v: %w", missing, ctx.Err())
+		case <-time.After(partitionRetryInterval):
+		}
+	}
+}
+
+func (s *Service) createPartitions(ctx context.Context) error {
+	created, err := s.partitionStore.CreatePartitions(ctx, partitionDaysAhead)
+	if len(created) > 0 {
+		s.logger.InfoContext(ctx, "partitions created", slog.Any("partitions", created))
+	}
+
+	if err != nil {
+		return fmt.Errorf("create partitions: %w", err)
+	}
+
+	return nil
 }
 
 // Run does each job on its own ticker until Stop is called or ctx ends. Each job runs one
@@ -168,6 +259,17 @@ func (s *Service) Run(ctx context.Context) error {
 	events := time.NewTicker(s.cfg.EventProcessInterval)
 	defer events.Stop()
 
+	// The retention pass runs on its own goroutine: a concurrent detach waits for every
+	// transaction that uses the partition, and must not hold up the jobs above.
+	retentionCtx, cancelRetention := context.WithCancel(ctx)
+	var retention sync.WaitGroup
+	retention.Go(func() { s.runRetention(retentionCtx) })
+
+	defer func() {
+		cancelRetention()
+		retention.Wait()
+	}()
+
 	for {
 		select {
 		case <-s.stopped:
@@ -189,6 +291,44 @@ func (s *Service) Run(ctx context.Context) error {
 			s.processEvents(ctx)
 			s.expireWaits(ctx)
 		}
+	}
+}
+
+// runRetention makes the partitions of the next days and drops the expired ones, when Run
+// starts and then every retention interval, until ctx ends.
+func (s *Service) runRetention(ctx context.Context) {
+	ticker := time.NewTicker(s.cfg.RetentionInterval)
+	defer ticker.Stop()
+
+	for {
+		s.keepPartitions(ctx)
+
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// keepPartitions is one retention pass. A failed step is logged and tried again at the
+// next pass; a concurrent detach cut short is finished by it.
+func (s *Service) keepPartitions(ctx context.Context) {
+	if err := s.createPartitions(ctx); err != nil && ctx.Err() == nil {
+		s.logger.ErrorContext(ctx, "create partitions failed", slog.Any("error", err))
+	}
+
+	res, err := s.partitionStore.DropExpiredPartitions(ctx, s.cfg.RetentionMaxAge)
+	if len(res.Dropped) > 0 {
+		s.logger.InfoContext(ctx, "expired partitions dropped", slog.Any("partitions", res.Dropped))
+	}
+
+	if len(res.Kept) > 0 {
+		s.logger.InfoContext(ctx, "expired partitions kept for unfinished work", slog.Any("partitions", res.Kept))
+	}
+
+	if err != nil && ctx.Err() == nil {
+		s.logger.ErrorContext(ctx, "drop expired partitions failed", slog.Any("error", err))
 	}
 }
 

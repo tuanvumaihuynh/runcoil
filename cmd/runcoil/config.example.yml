@@ -51,3 +51,7 @@ session:
 
 idempotency:
   window: 24h0m0s
+
+retention:
+  max_age: 720h0m0s
+  interval: 1h0m0s

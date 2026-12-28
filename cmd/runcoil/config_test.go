@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -41,6 +42,10 @@ func TestValidateNamesTheSection(t *testing.T) {
 		{name: "postgres", modify: func(c *Config) { c.Postgres.Port = 0 }, want: "postgres: port must be between 1 and 65535"},
 		{name: "api", modify: func(c *Config) { c.API.Port = 0 }, want: "api: port must be between 1 and 65535"},
 		{name: "dispatcher", modify: func(c *Config) { c.Dispatcher.ClaimInterval = 0 }, want: "dispatcher: claim interval must be greater than 0"},
+		{name: "retention", modify: func(c *Config) {
+			c.Scheduler.RetentionMaxAge = 24 * time.Hour
+			c.Run.IdempotencyWindow = 48 * time.Hour
+		}, want: "retention: max age must be at least idempotency.window"},
 	}
 
 	for _, tt := range tests {

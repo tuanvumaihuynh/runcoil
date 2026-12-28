@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/spf13/pflag"
@@ -73,6 +74,10 @@ func (c *Config) Validate() error {
 
 	if err := c.Run.Validate(); err != nil {
 		return fmt.Errorf("idempotency: %w", err)
+	}
+
+	if c.Scheduler.RetentionMaxAge < c.Run.IdempotencyWindow {
+		return errors.New("retention: max age must be at least idempotency.window")
 	}
 
 	return nil

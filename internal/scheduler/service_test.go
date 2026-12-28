@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 	"uuid"
 
@@ -133,6 +134,70 @@ func (f *fakeRunStore) calls() (promotes, expires int) {
 	return f.promotes, f.expires
 }
 
+// fakePartitionStore counts the retention passes, and blocks DropExpiredPartitions while
+// block is open, as a concurrent detach that waits for a transaction does.
+type fakePartitionStore struct {
+	mu      sync.Mutex
+	creates int
+	drops   int
+	maxAge  time.Duration
+	block   chan struct{}
+	err     error
+	missing []string
+	// missingFor is how many calls of MissingPartitions return missing; 0 is all of them.
+	missingFor int
+	checks     int
+}
+
+func (f *fakePartitionStore) CreatePartitions(_ context.Context, daysAhead int) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.creates++
+	if f.err != nil {
+		return nil, f.err
+	}
+
+	return []string{"runs_p20261210"}, nil
+}
+
+func (f *fakePartitionStore) MissingPartitions(_ context.Context, daysAhead int) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.checks++
+	if f.missingFor > 0 && f.checks > f.missingFor {
+		return nil, nil
+	}
+
+	return f.missing, nil
+}
+
+func (f *fakePartitionStore) DropExpiredPartitions(ctx context.Context, maxAge time.Duration) (store.DropExpiredPartitionsResult, error) {
+	f.mu.Lock()
+	f.drops++
+	f.maxAge = maxAge
+	block := f.block
+	f.mu.Unlock()
+
+	if block != nil {
+		select {
+		case <-block:
+		case <-ctx.Done():
+			return store.DropExpiredPartitionsResult{}, ctx.Err()
+		}
+	}
+
+	return store.DropExpiredPartitionsResult{Dropped: []string{"runs_p20261101"}, Kept: []string{"steps_p20261102"}}, nil
+}
+
+func (f *fakePartitionStore) calls() (creates, drops int, maxAge time.Duration) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return f.creates, f.drops, f.maxAge
+}
+
 // fakeWorkerStore keeps what each sweep of the reaper asked for.
 type fakeWorkerStore struct {
 	store.WorkerStore
@@ -170,12 +235,14 @@ func testConfig() Config {
 		EventProcessInterval:       10 * time.Millisecond,
 		CancelGrace:                time.Minute,
 		MaxLostAttempts:            5,
+		RetentionMaxAge:            30 * 24 * time.Hour,
+		RetentionInterval:          10 * time.Millisecond,
 		WorkerTTL:                  20 * time.Millisecond,
 	}
 }
 
 func newService(runStore store.RunStore) *Service {
-	return New(testConfig(), slog.New(slog.DiscardHandler), runStore, &fakeWorkerStore{}, &fakeCanceller{})
+	return New(testConfig(), slog.New(slog.DiscardHandler), runStore, &fakeWorkerStore{}, &fakePartitionStore{}, &fakeCanceller{})
 }
 
 // start runs s until the test ends, and returns the channel Run's error arrives on.
@@ -231,7 +298,7 @@ func TestAFailedJobIsTriedAgainAtTheNextTick(t *testing.T) {
 
 func TestTheReaperEndsDeadWorkersWithTheWorkerTTL(t *testing.T) {
 	workers := &fakeWorkerStore{}
-	s := New(testConfig(), slog.New(slog.DiscardHandler), &fakeRunStore{}, workers, &fakeCanceller{})
+	s := New(testConfig(), slog.New(slog.DiscardHandler), &fakeRunStore{}, workers, &fakePartitionStore{}, &fakeCanceller{})
 	start(t, s)
 
 	require.Eventually(t, func() bool { n, _, _ := workers.calls(); return n >= 2 }, time.Second, 5*time.Millisecond)
@@ -245,7 +312,7 @@ func TestTheReaperWaitsOneTTLAfterTheStart(t *testing.T) {
 	cfg := testConfig()
 	cfg.WorkerTTL = time.Hour
 	workers := &fakeWorkerStore{}
-	s := New(cfg, slog.New(slog.DiscardHandler), &fakeRunStore{}, workers, &fakeCanceller{})
+	s := New(cfg, slog.New(slog.DiscardHandler), &fakeRunStore{}, workers, &fakePartitionStore{}, &fakeCanceller{})
 	start(t, s)
 
 	time.Sleep(60 * time.Millisecond)
@@ -294,6 +361,10 @@ func TestConfigValidate(t *testing.T) {
 		{name: "events", modify: func(c *Config) { c.EventProcessInterval = 0 }, want: "event process interval must be greater than 0"},
 		{name: "lost attempts negative", modify: func(c *Config) { c.MaxLostAttempts = -1 }, want: "max lost attempts must be between 0 and 100"},
 		{name: "lost attempts too many", modify: func(c *Config) { c.MaxLostAttempts = 101 }, want: "max lost attempts must be between 0 and 100"},
+		{name: "retention under a day", modify: func(c *Config) { c.RetentionMaxAge = 23 * time.Hour }, want: "retention max age must be between 24h0m0s and 2880h0m0s"},
+		{name: "retention interval", modify: func(c *Config) { c.RetentionInterval = 0 }, want: "retention interval must be greater than 0 and at most 24h0m0s"},
+		{name: "retention over 120 days", modify: func(c *Config) { c.RetentionMaxAge = 2881 * time.Hour }, want: "retention max age must be between 24h0m0s and 2880h0m0s"},
+		{name: "retention interval over a day", modify: func(c *Config) { c.RetentionInterval = 25 * time.Hour }, want: "retention interval must be greater than 0 and at most 24h0m0s"},
 	}
 
 	for _, tt := range tests {
@@ -315,7 +386,7 @@ func TestRunCancelsTimedOutAttempts(t *testing.T) {
 	cancel := domain.LeaseCancel{WorkerID: uuid.NewV7(), Lease: domain.Lease{RunID: uuid.NewV7(), Epoch: 7}}
 	runStore := &fakeRunStore{cancels: []domain.LeaseCancel{cancel}}
 	canceller := &fakeCanceller{}
-	s := New(testConfig(), slog.New(slog.DiscardHandler), runStore, &fakeWorkerStore{}, canceller)
+	s := New(testConfig(), slog.New(slog.DiscardHandler), runStore, &fakeWorkerStore{}, &fakePartitionStore{}, canceller)
 	start(t, s)
 
 	require.Eventually(t, func() bool { return len(canceller.sentCancels()) == 1 }, time.Second, 5*time.Millisecond)
@@ -338,4 +409,82 @@ func TestRunProcessesEventsAndExpiresWaits(t *testing.T) {
 
 		return runStore.processes >= 3 && runStore.waitExpires >= 3
 	}, time.Second, 5*time.Millisecond, "a backlog of delayed Runs does not hold up the Events")
+}
+
+func TestRetentionRunsAtStartAndEachInterval(t *testing.T) {
+	partitions := &fakePartitionStore{}
+	s := New(testConfig(), slog.New(slog.DiscardHandler), &fakeRunStore{}, &fakeWorkerStore{}, partitions, &fakeCanceller{})
+	start(t, s)
+
+	require.Eventually(t, func() bool { _, d, _ := partitions.calls(); return d >= 3 }, time.Second, 5*time.Millisecond)
+
+	creates, drops, maxAge := partitions.calls()
+	assert.GreaterOrEqual(t, creates, drops, "each pass makes the next days before it drops")
+	assert.Equal(t, 30*24*time.Hour, maxAge)
+}
+
+func TestAFailedCreateStillDropsInThatPass(t *testing.T) {
+	partitions := &fakePartitionStore{err: errors.New("lock timeout")}
+	s := New(testConfig(), slog.New(slog.DiscardHandler), &fakeRunStore{}, &fakeWorkerStore{}, partitions, &fakeCanceller{})
+	start(t, s)
+
+	require.Eventually(t, func() bool { _, d, _ := partitions.calls(); return d >= 3 }, time.Second, 5*time.Millisecond,
+		"a failed create does not stop the drop of expired days")
+}
+
+func TestASlowDropHoldsUpNoOtherJob(t *testing.T) {
+	runs := &fakeRunStore{fullPromote: true}
+	partitions := &fakePartitionStore{block: make(chan struct{})}
+	s := New(testConfig(), slog.New(slog.DiscardHandler), runs, &fakeWorkerStore{}, partitions, &fakeCanceller{})
+	done := start(t, s)
+
+	require.Eventually(t, func() bool { p, _ := runs.calls(); return p >= 5 }, time.Second, 5*time.Millisecond,
+		"the queue jobs go on while a drop waits")
+
+	s.Stop()
+
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(time.Second):
+		require.FailNow(t, "Run did not return while a drop waited")
+	}
+}
+
+func TestPreparePartitionsAtBootToleratesAFailedCreate(t *testing.T) {
+	partitions := &fakePartitionStore{err: errors.New("lock timeout")}
+	s := New(testConfig(), slog.New(slog.DiscardHandler), &fakeRunStore{}, &fakeWorkerStore{}, partitions, &fakeCanceller{})
+
+	require.NoError(t, s.PreparePartitions(context.Background()), "today and tomorrow have their partitions")
+}
+
+func TestPreparePartitionsAtBootFailsWithoutTodayOrTomorrow(t *testing.T) {
+	partitions := &fakePartitionStore{err: errors.New("lock timeout"), missing: []string{"runs_p20261210"}}
+	s := New(testConfig(), slog.New(slog.DiscardHandler), &fakeRunStore{}, &fakeWorkerStore{}, partitions, &fakeCanceller{})
+
+	require.ErrorContains(t, s.PreparePartitions(context.Background()), "runs_p20261210")
+}
+
+func TestPreparePartitionsAtBootWaitsForAnotherServer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		partitions := &fakePartitionStore{missing: []string{"runs_p20261210"}, missingFor: 3}
+		s := New(testConfig(), slog.New(slog.DiscardHandler), &fakeRunStore{}, &fakeWorkerStore{}, partitions, &fakeCanceller{})
+
+		require.NoError(t, s.PreparePartitions(t.Context()))
+
+		creates, _, _ := partitions.calls()
+		assert.Equal(t, 4, creates, "each try also asks for the lock again")
+	})
+}
+
+func TestPreparePartitionsAtBootStopsWaitingWithTheContext(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		partitions := &fakePartitionStore{missing: []string{"runs_p20261210"}}
+		s := New(testConfig(), slog.New(slog.DiscardHandler), &fakeRunStore{}, &fakeWorkerStore{}, partitions, &fakeCanceller{})
+
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+
+		require.ErrorIs(t, s.PreparePartitions(ctx), context.DeadlineExceeded)
+	})
 }

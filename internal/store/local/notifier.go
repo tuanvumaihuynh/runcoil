@@ -1,7 +1,6 @@
 package local
 
 import (
-	"context"
 	"sync"
 
 	"github.com/runcoil/runcoil/internal/store"
@@ -19,7 +18,7 @@ func NewNotifier() *Notifier {
 	return &Notifier{subscribers: make(map[store.Topic][]chan struct{})}
 }
 
-func (n *Notifier) Notify(_ context.Context, topic store.Topic) {
+func (n *Notifier) Notify(topic store.Topic) {
 	n.mu.RLock()
 	defer n.mu.RUnlock()
 

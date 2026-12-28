@@ -1,7 +1,5 @@
 package store
 
-import "context"
-
 // Topic names what a wake-up is about.
 type Topic string
 
@@ -17,8 +15,8 @@ const (
 // polls.
 type Notifier interface {
 	// Notify wakes the subscribers of topic. Call it only after the commit. It never blocks.
-	Notify(ctx context.Context, topic Topic)
-	// Subscribe returns a channel that receives after a Notify of topic, and once at the
-	// start, for the work stored before it.
+	Notify(topic Topic)
+	// Subscribe returns a channel that receives after a Notify of topic, once at the start,
+	// and whenever wake-ups may have been missed. Call it before any service runs.
 	Subscribe(topic Topic) <-chan struct{}
 }

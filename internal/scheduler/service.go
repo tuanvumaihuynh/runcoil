@@ -89,7 +89,7 @@ func (c *Config) RegisterFlags(fs *pflag.FlagSet) {
 	fs.DurationVar(&c.TimeoutCheckInterval, "scheduler.timeout-check-interval", time.Second,
 		"How often attempts past their Task's timeout are cancelled, and cancels with no answer within run.cancel-grace end their Runs.")
 	fs.DurationVar(&c.EventProcessInterval, "scheduler.event-process-interval", 100*time.Millisecond,
-		"How often waits past their timeout resume, and the longest time before a sent Event is processed. A new Event is processed at once.")
+		"How often waits past their timeout resume, and sent Events are looked for. A new Event also wakes the server, so it is usually processed sooner.")
 	fs.DurationVar(&c.CancelGrace, "run.cancel-grace", 30*time.Second,
 		"How long a worker has to stop a cancelled handler before the server ends the Run itself.")
 	fs.IntVar(&c.MaxLostAttempts, "run.max-lost-attempts", 5,
@@ -167,8 +167,9 @@ type Service struct {
 	taskStore      store.TaskStore
 	sessionStore   store.SessionStore
 	partitionStore store.PartitionStore
-	notifier       store.Notifier
 	canceller      Canceller
+
+	sent <-chan struct{} // Receives when an Event may wait in the inbox.
 
 	running  atomic.Bool
 	stopped  chan struct{}
@@ -198,8 +199,8 @@ func New(
 		taskStore:      taskStore,
 		sessionStore:   sessionStore,
 		partitionStore: partitionStore,
-		notifier:       notifier,
 		canceller:      canceller,
+		sent:           notifier.Subscribe(store.TopicEventInbox),
 		stopped:        make(chan struct{}),
 	}
 }
@@ -262,8 +263,6 @@ func (s *Service) Run(ctx context.Context) error {
 	s.running.Store(true)
 	defer s.running.Store(false)
 
-	sent := s.notifier.Subscribe(store.TopicEventInbox)
-
 	requeue := time.NewTicker(s.cfg.RequeueDelayedRunsInterval)
 	defer requeue.Stop()
 
@@ -316,7 +315,7 @@ func (s *Service) Run(ctx context.Context) error {
 		case <-events.C:
 			s.processEvents(ctx)
 			s.expireWaits(ctx)
-		case <-sent:
+		case <-s.sent:
 			s.processEvents(ctx)
 		case <-staleTasks.C:
 			s.archiveStaleTasks(ctx)
@@ -441,7 +440,6 @@ func (s *Service) requeueDelayedRuns(ctx context.Context) {
 	}
 
 	if n > 0 {
-		s.notifier.Notify(ctx, store.TopicRunQueue)
 		s.logger.DebugContext(ctx, "delayed runs requeued", slog.Int("runs", n))
 	}
 }
@@ -485,10 +483,6 @@ func (s *Service) endDeadWorkers(ctx context.Context) {
 		return
 	}
 
-	if dead.Requeued > 0 {
-		s.notifier.Notify(ctx, store.TopicRunQueue)
-	}
-
 	if dead.Ended > 0 {
 		s.logger.InfoContext(ctx, "dead workers ended",
 			slog.Int("workers", dead.Ended),
@@ -512,10 +506,6 @@ func (s *Service) fireDueSchedules(ctx context.Context) {
 
 	if ticks.Broken > 0 {
 		s.logger.ErrorContext(ctx, "schedules with a cron that cannot be parsed", slog.Int("schedules", ticks.Broken))
-	}
-
-	if ticks.Fired > 0 {
-		s.notifier.Notify(ctx, store.TopicRunQueue)
 	}
 
 	if ticks.Fired > 0 || ticks.Skipped > 0 {
@@ -576,10 +566,6 @@ func (s *Service) processEvents(ctx context.Context) {
 		return
 	}
 
-	if processed.Started > 0 || processed.Resumed > 0 {
-		s.notifier.Notify(ctx, store.TopicRunQueue)
-	}
-
 	if processed.Events > 0 {
 		s.logger.DebugContext(ctx, "events processed",
 			slog.Int("events", processed.Events),
@@ -602,7 +588,6 @@ func (s *Service) expireWaits(ctx context.Context) {
 	}
 
 	if n > 0 {
-		s.notifier.Notify(ctx, store.TopicRunQueue)
 		s.logger.DebugContext(ctx, "waits timed out", slog.Int("runs", n))
 	}
 }

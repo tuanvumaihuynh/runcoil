@@ -532,22 +532,8 @@ func TestASentEventIsProcessedBeforeTheNextTick(t *testing.T) {
 	}
 	require.Eventually(t, func() bool { return processes() == 1 }, time.Second, time.Millisecond, "at the start")
 
-	notifier.Notify(context.Background(), store.TopicEventInbox)
+	notifier.Notify(store.TopicEventInbox)
 	require.Eventually(t, func() bool { return processes() == 2 }, time.Second, time.Millisecond, "after a wake-up")
-}
-
-func TestARequeuedRunWakesTheClaim(t *testing.T) {
-	notifier := local.NewNotifier()
-	queued := notifier.Subscribe(store.TopicRunQueue)
-	<-queued
-
-	s := New(testConfig(), slog.New(slog.DiscardHandler), &fakeRunStore{}, &fakeWorkerStore{}, &fakeTaskStore{}, &fakeSessionStore{}, &fakePartitionStore{}, notifier, &fakeCanceller{})
-	s.requeueDelayedRuns(context.Background())
-	assert.Empty(t, queued, "nothing was requeued")
-
-	s.runStore = &fakeRunStore{fullPromote: true}
-	s.requeueDelayedRuns(context.Background())
-	assert.Len(t, queued, 1)
 }
 
 func TestRunProcessesEventsAndExpiresWaits(t *testing.T) {

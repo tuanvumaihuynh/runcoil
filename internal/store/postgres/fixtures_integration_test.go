@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/runcoil/runcoil/internal/domain"
+	"github.com/runcoil/runcoil/internal/store/local"
 	"github.com/runcoil/runcoil/internal/store/postgres"
 	"github.com/runcoil/runcoil/internal/store/postgres/gen"
 	"github.com/runcoil/runcoil/internal/store/postgres/pgtest"
@@ -33,7 +34,7 @@ func newFixture(t *testing.T) *fixture {
 	f := &fixture{
 		t:         t,
 		pool:      pool,
-		store:     postgres.NewStore(postgres.NewClient(pool), gen.Queries{}),
+		store:     postgres.NewStore(postgres.NewClient(pool), gen.Queries{}, local.NewNotifier()),
 		projectID: uuid.NewV7(),
 		taskID:    uuid.NewV7(),
 		apiKeyID:  uuid.NewV7(),

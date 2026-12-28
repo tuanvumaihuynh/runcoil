@@ -76,7 +76,7 @@ func retryService(jitter float64, runStore store.RunStore) *Service {
 		}},
 		logger:   slog.New(slog.DiscardHandler),
 		runStore: runStore,
-		notifier: local.NewNotifier(),
+		freed:    make(chan struct{}, 1),
 		streams:  map[uuid.UUID]*stream{},
 	}
 }

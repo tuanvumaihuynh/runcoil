@@ -10,7 +10,6 @@ import (
 
 	"github.com/runcoil/runcoil/internal/apperr"
 	"github.com/runcoil/runcoil/internal/domain"
-	"github.com/runcoil/runcoil/internal/store"
 )
 
 // streamBuffer is how many messages wait for a stream: an Assign for every slot a worker
@@ -105,10 +104,6 @@ func (s *Service) Listen(
 		return attachError(err)
 	}
 	defer s.drop(worker.ID, streamID)
-
-	if attached.Requeued > 0 {
-		s.notifier.Notify(ctx, store.TopicRunQueue)
-	}
 
 	free := s.finishAttach(st, attached.NotHeld)
 
@@ -206,7 +201,12 @@ func (s *Service) finishAttach(st *stream, notHeld []domain.Lease) int {
 	}
 	st.attached = true
 
-	return st.free()
+	free := st.free()
+	if free > 0 {
+		s.wakeClaim()
+	}
+
+	return free
 }
 
 // drop removes the worker's stream if it is still streamID, so an old stream that ends
@@ -339,8 +339,22 @@ func (s *Service) release(workerID uuid.UUID, lease domain.Lease) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if st, ok := s.streams[workerID]; ok {
+	st, ok := s.streams[workerID]
+	if !ok {
+		return
+	}
+
+	if _, held := st.held[lease]; held {
 		delete(st.held, lease)
+		s.wakeClaim()
+	}
+}
+
+// wakeClaim makes the loop claim again soon, because a slot is free. It never blocks.
+func (s *Service) wakeClaim() {
+	select {
+	case s.freed <- struct{}{}:
+	default:
 	}
 }
 

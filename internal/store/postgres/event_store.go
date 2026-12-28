@@ -41,5 +41,9 @@ func (s *Store) SendEvent(ctx context.Context, params store.SendEventParams) (uu
 		return uuid.Nil(), fmt.Errorf("send event in transaction: %w", err)
 	}
 
+	if eventID == params.Event.ID {
+		s.notifier.Notify(store.TopicEventInbox)
+	}
+
 	return eventID, nil
 }

@@ -181,6 +181,79 @@ func TestReleaseFreesOnlyTheSlotOfAHeldLease(t *testing.T) {
 	assert.Equal(t, 1, st.free(), "a lease the stream does not hold frees nothing")
 }
 
+func TestAFreedSlotWakesTheClaim(t *testing.T) {
+	held := assign().Lease
+	newAttaching := func(s *Service) *stream {
+		st := newStream(uuid.New(), 1, 1, 1)
+		st.attached = false
+		st.held[held] = struct{}{}
+		s.put(st)
+
+		return st
+	}
+
+	t.Run("a worker that reconnects with its slot taken, then ends the attempt", func(t *testing.T) {
+		s := newStreamService(t, nil)
+		st := newAttaching(s)
+
+		s.finishAttach(st, nil)
+		assert.Empty(t, s.freed, "no slot is free")
+
+		s.release(st.workerID, held)
+		assert.Len(t, s.freed, 1)
+	})
+
+	t.Run("a worker that attaches with a free slot", func(t *testing.T) {
+		s := newStreamService(t, nil)
+		s.finishAttach(newAttaching(s), []domain.Lease{held})
+		assert.Len(t, s.freed, 1)
+	})
+
+	t.Run("a lease released twice", func(t *testing.T) {
+		s := newStreamService(t, nil)
+		st := newAttaching(s)
+
+		s.release(st.workerID, held)
+		<-s.freed
+		s.release(st.workerID, held)
+		assert.Empty(t, s.freed)
+	})
+}
+
+func TestASlotFreedDuringAClaimIsClaimed(t *testing.T) {
+	var s *Service
+	st := newStream(uuid.New(), 2, 1, 2)
+	var running domain.Lease
+	for running = range st.held {
+	}
+
+	claims := make(chan int, 8)
+	first := true
+	s = newStreamService(t, &streamStore{claim: func(params domain.ClaimRunsParams) ([]domain.Assign, error) {
+		claims <- params.Slots
+		if !first {
+			return nil, nil
+		}
+
+		first = false
+		s.release(st.workerID, running)
+
+		return []domain.Assign{assign()}, nil
+	}})
+	s.put(st)
+	start(t, s)
+	t.Cleanup(s.Stop)
+
+	for range 2 {
+		select {
+		case slots := <-claims:
+			assert.Equal(t, 1, slots)
+		case <-time.After(5 * time.Second):
+			require.FailNow(t, "the freed slot was not claimed")
+		}
+	}
+}
+
 func TestEndWorkerEndsWhicheverStream(t *testing.T) {
 	s := newStreamService(t, nil)
 	st := newStream(uuid.New(), 1, 1, 1)
@@ -268,10 +341,12 @@ func TestClaimAllAsksOnceForAnEmptyQueue(t *testing.T) {
 
 func TestAQueuedRunIsClaimedBeforeTheNextTick(t *testing.T) {
 	claimed := make(chan struct{}, 8)
-	s := newStreamService(t, &streamStore{claim: func(domain.ClaimRunsParams) ([]domain.Assign, error) {
+	notifier := local.NewNotifier()
+	cfg := Config{Port: 7070, ClaimInterval: time.Hour, HeartbeatInterval: time.Hour, WorkerTTL: 2 * time.Hour}
+	s := New(cfg, slog.New(slog.DiscardHandler), &streamStore{claim: func(domain.ClaimRunsParams) ([]domain.Assign, error) {
 		claimed <- struct{}{}
 		return nil, nil
-	}})
+	}}, nil, nil, notifier, nil, nil, nil)
 	s.put(newStream(uuid.New(), 1, 1, 1))
 	start(t, s)
 	t.Cleanup(s.Stop)
@@ -283,7 +358,7 @@ func TestAQueuedRunIsClaimedBeforeTheNextTick(t *testing.T) {
 			require.FailNow(t, "no claim "+when)
 		}
 
-		s.notifier.Notify(context.Background(), store.TopicRunQueue)
+		notifier.Notify(store.TopicRunQueue)
 	}
 }
 

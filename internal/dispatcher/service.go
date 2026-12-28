@@ -84,7 +84,7 @@ func (c RetryConfig) Policy() domain.RetryPolicy {
 // RegisterFlags declares every key with its default and help text.
 func (c *Config) RegisterFlags(fs *pflag.FlagSet) {
 	fs.IntVar(&c.Port, "dispatcher.port", 7070, "Port of the worker protocol and the client API, over HTTP/2.")
-	fs.DurationVar(&c.ClaimInterval, "dispatcher.claim-interval", 100*time.Millisecond, "Longest time between two claims of queued Runs for the workers with free slots. A new Run is claimed at once.")
+	fs.DurationVar(&c.ClaimInterval, "dispatcher.claim-interval", 100*time.Millisecond, "Longest time between two claims of queued Runs for the workers with free slots. A new Run or a freed slot also causes one, so a Run usually starts sooner.")
 	fs.DurationVar(&c.HeartbeatInterval, "dispatcher.heartbeat-interval", 10*time.Second, "How often a worker sends a heartbeat, and the server a keepalive.")
 	fs.DurationVar(&c.WorkerTTL, "dispatcher.worker-ttl", 30*time.Second, "With no heartbeat for longer than this, a worker session ends.")
 	c.Retry.RegisterFlags(fs)
@@ -124,7 +124,6 @@ type Service struct {
 	workerStore store.WorkerStore
 	runStore    store.RunStore
 	apiKeyStore store.APIKeyStore
-	notifier    store.Notifier
 
 	apiKeyService services.APIKeyService
 	runService    services.RunService
@@ -142,6 +141,9 @@ type Service struct {
 
 	keyUsesMu sync.Mutex
 	keyUses   map[uuid.UUID]time.Time
+
+	queued <-chan struct{} // Receives when a Run may wait in the queue.
+	freed  chan struct{}   // Receives when a stream has a free slot it had not before.
 
 	serving  atomic.Bool
 	stopped  chan struct{}
@@ -166,7 +168,6 @@ func New(
 		workerStore:   workerStore,
 		runStore:      runStore,
 		apiKeyStore:   apiKeyStore,
-		notifier:      notifier,
 		apiKeyService: apiKeyService,
 		runService:    runService,
 		eventService:  eventService,
@@ -174,6 +175,8 @@ func New(
 		streams:       make(map[uuid.UUID]*stream),
 		beats:         make(map[uuid.UUID]time.Time),
 		keyUses:       make(map[uuid.UUID]time.Time),
+		queued:        notifier.Subscribe(store.TopicRunQueue),
+		freed:         make(chan struct{}, 1),
 		stopped:       make(chan struct{}),
 	}
 }
@@ -237,8 +240,6 @@ func (s *Service) serve(ctx context.Context, listener net.Listener) error {
 
 // loop claims, flushes and beats until Stop is called, ctx ends or the server fails.
 func (s *Service) loop(ctx context.Context, served <-chan error) error {
-	queued := s.notifier.Subscribe(store.TopicRunQueue)
-
 	claim := time.NewTicker(s.cfg.ClaimInterval)
 	defer claim.Stop()
 
@@ -258,7 +259,9 @@ func (s *Service) loop(ctx context.Context, served <-chan error) error {
 			return fmt.Errorf("serve http: %w", err)
 		case <-claim.C:
 			s.claimAll(ctx)
-		case <-queued:
+		case <-s.queued:
+			s.claimAll(ctx)
+		case <-s.freed:
 			s.claimAll(ctx)
 		case <-flush.C:
 			s.flushHeartbeats(ctx)
@@ -299,8 +302,9 @@ func (s *Service) isStopping() bool {
 }
 
 // claimAll claims queued Runs for every stream with free slots and pushes them. A claim that
-// leaves slots free has emptied the queue of its Tasks, so the streams after it with no other
-// Task are skipped: a wake-up costs one claim, not one per idle worker.
+// leaves slots free found no more Runs of its Tasks, so the streams after it with no other
+// Task are skipped: a wake-up costs one claim, not one per idle worker. A Run whose row
+// another transaction held then waits for the next claim.
 func (s *Service) claimAll(ctx context.Context) {
 	empty := make(map[uuid.UUID]struct{})
 	isEmpty := func(taskID uuid.UUID) bool {

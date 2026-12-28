@@ -293,6 +293,10 @@ func (s *Store) PromoteDueDelayed(ctx context.Context, batchSize int) (int, erro
 		return 0, fmt.Errorf("promote due delayed runs: %w", err)
 	}
 
+	if len(ids) > 0 {
+		s.notifier.Notify(store.TopicRunQueue)
+	}
+
 	return len(ids), nil
 }
 
@@ -392,6 +396,10 @@ func (s *Store) FireDueSchedules(ctx context.Context, batchSize int) (domain.Sch
 	})
 	if err != nil {
 		return domain.ScheduleTicks{}, fmt.Errorf("fire due schedules in transaction: %w", err)
+	}
+
+	if ticks.Fired > 0 {
+		s.notifier.Notify(store.TopicRunQueue)
 	}
 
 	return ticks, nil
@@ -608,6 +616,10 @@ func (s *Store) InvokeTask(ctx context.Context, params store.InvokeTaskParams) (
 		}
 
 		return uuid.Nil(), fmt.Errorf("invoke task in transaction: %w", err)
+	}
+
+	if runID == params.ID && params.Delay == nil {
+		s.notifier.Notify(store.TopicRunQueue)
 	}
 
 	return runID, nil

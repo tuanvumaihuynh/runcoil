@@ -1,7 +1,6 @@
 package local
 
 import (
-	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -33,7 +32,7 @@ func TestNotifyWakesEverySubscriberOfTheTopic(t *testing.T) {
 	received(second)
 	received(other)
 
-	n.Notify(context.Background(), store.TopicRunQueue)
+	n.Notify(store.TopicRunQueue)
 
 	assert.Equal(t, 1, received(first))
 	assert.Equal(t, 1, received(second))
@@ -45,7 +44,7 @@ func TestNotifyMergesWakeUpsNobodyHasRead(t *testing.T) {
 	ch := n.Subscribe(store.TopicRunQueue)
 
 	for range 3 {
-		n.Notify(context.Background(), store.TopicRunQueue)
+		n.Notify(store.TopicRunQueue)
 	}
 
 	assert.Equal(t, 1, received(ch))

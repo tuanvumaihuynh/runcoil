@@ -24,11 +24,10 @@ var _ services.EventService = (*Service)(nil)
 type Service struct {
 	idempotencyWindow time.Duration
 	eventStore        store.EventStore
-	notifier          store.Notifier
 }
 
-func New(idempotencyWindow time.Duration, eventStore store.EventStore, notifier store.Notifier) *Service {
-	return &Service{idempotencyWindow: idempotencyWindow, eventStore: eventStore, notifier: notifier}
+func New(idempotencyWindow time.Duration, eventStore store.EventStore) *Service {
+	return &Service{idempotencyWindow: idempotencyWindow, eventStore: eventStore}
 }
 
 // SendEvent stores an Event and returns its ID. With an idempotency key, a call within the
@@ -72,8 +71,6 @@ func (s *Service) SendEvent(ctx context.Context, params services.SendEventParams
 	if err != nil {
 		return uuid.Nil(), fmt.Errorf("send event: %w", err)
 	}
-
-	s.notifier.Notify(ctx, store.TopicEventInbox)
 
 	return id, nil
 }

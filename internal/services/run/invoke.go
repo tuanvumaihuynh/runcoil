@@ -69,9 +69,5 @@ func (s *Service) InvokeTask(ctx context.Context, params services.InvokeTaskPara
 		return uuid.Nil(), fmt.Errorf("invoke task: %w", err)
 	}
 
-	if delay == nil {
-		s.notifier.Notify(ctx, store.TopicRunQueue)
-	}
-
 	return runID, nil
 }

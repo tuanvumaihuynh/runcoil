@@ -70,8 +70,8 @@ func run() error {
 
 	db := postgres.NewClient(pool)
 	queries := gen.Queries{}
-	store := postgres.NewStore(db, queries)
 	notifier := local.NewNotifier()
+	store := postgres.NewStore(db, queries, notifier)
 
 	seedService := seed.New(cfg.Seed, logger, store)
 	if err := seedService.Seed(ctx); err != nil {
@@ -85,9 +85,9 @@ func run() error {
 	projectService := project.New(store, store)
 	apiKeyService := apikey.New(logger, store)
 	workerService := worker.New(store)
-	runService := runservice.New(cfg.Run, store, notifier)
+	runService := runservice.New(cfg.Run, store)
 	taskService := task.New(store)
-	eventService := event.New(cfg.Run.IdempotencyWindow, store, notifier)
+	eventService := event.New(cfg.Run.IdempotencyWindow, store)
 
 	cfg.Dispatcher.MaxLostAttempts = cfg.Scheduler.MaxLostAttempts
 	dispatcherService := dispatcher.New(

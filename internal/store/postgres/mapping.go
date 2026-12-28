@@ -348,6 +348,22 @@ func lastRun(id *uuid.UUID, status *string, createdAt *time.Time) *domain.LastRu
 	return &domain.LastRun{ID: *id, Status: domain.RunStatus(*status), CreatedAt: *createdAt}
 }
 
+// appsFromRows groups rows sorted by app.
+func appsFromRows(rows []gen.TaskListNamesRow) []domain.App {
+	var apps []domain.App
+
+	for _, row := range rows {
+		if len(apps) == 0 || apps[len(apps)-1].Name != row.App {
+			apps = append(apps, domain.App{Name: row.App})
+		}
+
+		app := &apps[len(apps)-1]
+		app.Tasks = append(app.Tasks, domain.TaskRef{ID: row.ID, Name: row.Name})
+	}
+
+	return apps
+}
+
 func taskSummaryFromRow(row gen.TaskListRow) domain.TaskSummary {
 	return domain.TaskSummary{
 		ID:   row.ID,

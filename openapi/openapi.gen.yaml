@@ -21,32 +21,32 @@ tags:
   - name: Workers
   - name: System
 paths:
+  /projects/{projectId}/workers:
+    $ref: "#/components/pathItems/workers"
   /users:
     $ref: "#/components/pathItems/users"
-  /projects/{projectId}/tasks:
-    $ref: "#/components/pathItems/tasks"
   /me:
     $ref: "#/components/pathItems/me"
+  /version:
+    $ref: "#/components/pathItems/version"
   /projects:
     $ref: "#/components/pathItems/projects"
   /projects/{projectId}/members:
     $ref: "#/components/pathItems/members"
-  /version:
-    $ref: "#/components/pathItems/version"
-  /projects/{projectId}/api-keys:
-    $ref: "#/components/pathItems/apiKeys"
-  /projects/{projectId}/runs:
-    $ref: "#/components/pathItems/runs"
   /auth/login:
     $ref: "#/components/pathItems/login"
-  /projects/{projectId}/workers:
-    $ref: "#/components/pathItems/workers"
+  /projects/{projectId}/api-keys:
+    $ref: "#/components/pathItems/apiKeys"
+  /projects/{projectId}/apps:
+    $ref: "#/components/pathItems/apps"
+  /projects/{projectId}/runs:
+    $ref: "#/components/pathItems/runs"
   /me/password:
     $ref: "#/components/pathItems/mePassword"
+  /projects/{projectId}/tasks:
+    $ref: "#/components/pathItems/tasks"
   /auth/logout:
     $ref: "#/components/pathItems/logout"
-  /projects/{projectId}/tasks/{taskId}:
-    $ref: "#/components/pathItems/task"
   /projects/{projectId}/api-keys/{apiKeyId}/revoke:
     $ref: "#/components/pathItems/apiKeyRevoke"
   /projects/{projectId}/members/{userId}:
@@ -55,10 +55,12 @@ paths:
     $ref: "#/components/pathItems/run"
   /users/lookup:
     $ref: "#/components/pathItems/usersLookup"
-  /projects/{projectId}/tasks/{taskId}/invoke:
-    $ref: "#/components/pathItems/taskInvoke"
+  /projects/{projectId}/tasks/{taskId}:
+    $ref: "#/components/pathItems/task"
   /users/{userId}:
     $ref: "#/components/pathItems/user"
+  /projects/{projectId}/tasks/{taskId}/invoke:
+    $ref: "#/components/pathItems/taskInvoke"
   /users/{userId}/password:
     $ref: "#/components/pathItems/userPassword"
 components:
@@ -974,6 +976,23 @@ components:
         - status
         - tryCount
         - recordedAt
+    AppList:
+      type: object
+      description: Every App of a project, sorted by name.
+      additionalProperties: false
+      properties:
+        apps:
+          type: array
+          description: The Apps.
+          example:
+            - name: shop
+              tasks:
+                - id: 019a5b1e-7c2d-7000-8000-4b1d2c3e4f54
+                  name: nightly-report
+          items:
+            $ref: "#/components/schemas/App"
+      required:
+        - apps
     TaskList:
       type: object
       description: A page of Tasks, oldest first.
@@ -1112,6 +1131,47 @@ components:
           x-order: 1
       required:
         - runId
+    AppTask:
+      type: object
+      description: A Task as its App lists it.
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The Task's ID.
+          example: 019a5b1e-7c2d-7000-8000-4b1d2c3e4f54
+          x-order: 1
+        name:
+          type: string
+          description: The Task's name.
+          example: nightly-report
+          x-order: 2
+      required:
+        - id
+        - name
+    App:
+      type: object
+      description: An App and the Tasks it declares.
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          description: The App's name.
+          example: shop
+          x-order: 1
+        tasks:
+          type: array
+          description: The App's Tasks, sorted by name.
+          x-order: 2
+          example:
+            - id: 019a5b1e-7c2d-7000-8000-4b1d2c3e4f54
+              name: nightly-report
+          items:
+            $ref: "#/components/schemas/AppTask"
+      required:
+        - name
+        - tasks
     TaskSchedule:
       type: object
       description: The schedule a Task declares, read in UTC.
@@ -2216,6 +2276,39 @@ components:
           "404":
             $ref: "#/components/responses/NotFound"
             description: "not_found: the project does not exist, the caller is not a member, or the project has no such Run"
+    apps:
+      get:
+        operationId: listApps
+        summary: List the Apps of a project
+        description: Returns every App of the project with the ID and name of each of its Tasks, both sorted by name.
+        tags:
+          - Tasks
+        x-runcoil-permission: tasks:read
+        parameters:
+          - name: projectId
+            in: path
+            description: The project's ID.
+            required: true
+            schema:
+              type: string
+              format: uuid
+              example: 019a5b1e-7c2d-7000-8000-4b1d2c3e4f51
+        responses:
+          "200":
+            description: The project's Apps
+            content:
+              application/json:
+                schema:
+                  $ref: "#/components/schemas/AppList"
+          "400":
+            $ref: "#/components/responses/InvalidRequest"
+            description: "invalid_request: projectId is not a UUID"
+          "401":
+            $ref: "#/components/responses/Unauthenticated"
+            description: "unauthenticated: no live session"
+          "404":
+            $ref: "#/components/responses/NotFound"
+            description: "not_found: the project does not exist, or the caller is not a member"
     tasks:
       get:
         operationId: listTasks

@@ -20,6 +20,20 @@ func newTaskHandler(taskService services.TaskService) *taskHandler {
 	return &taskHandler{taskService: taskService}
 }
 
+func (h *taskHandler) ListApps(ctx context.Context, req gen.ListAppsRequestObject) (gen.ListAppsResponseObject, error) {
+	res, err := h.taskService.ListApps(ctx, uuid.UUID(req.ProjectId))
+	if err != nil {
+		return nil, fmt.Errorf("list apps: %w", err)
+	}
+
+	apps := make([]gen.App, 0, len(res))
+	for _, app := range res {
+		apps = append(apps, appToResponse(app))
+	}
+
+	return gen.ListApps200JSONResponse{Apps: apps}, nil
+}
+
 func (h *taskHandler) ListTasks(ctx context.Context, req gen.ListTasksRequestObject) (gen.ListTasksResponseObject, error) {
 	res, err := h.taskService.ListTasks(ctx, services.ListTasksParams{
 		ProjectID: uuid.UUID(req.ProjectId),
@@ -52,6 +66,15 @@ func (h *taskHandler) GetTask(ctx context.Context, req gen.GetTaskRequestObject)
 	}
 
 	return gen.GetTask200JSONResponse(taskToResponse(res)), nil
+}
+
+func appToResponse(app domain.App) gen.App {
+	tasks := make([]gen.AppTask, 0, len(app.Tasks))
+	for _, task := range app.Tasks {
+		tasks = append(tasks, gen.AppTask{Id: openapi_types.UUID(task.ID), Name: task.Name})
+	}
+
+	return gen.App{Name: app.Name, Tasks: tasks}
 }
 
 func taskScheduleToResponse(schedule *domain.TaskSchedule) *gen.TaskSchedule {

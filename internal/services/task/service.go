@@ -31,6 +31,16 @@ func New(taskStore store.TaskStore) *Service {
 	return &Service{taskStore: taskStore}
 }
 
+// ListApps returns every App of the project with its Tasks, both sorted by name.
+func (s *Service) ListApps(ctx context.Context, projectID uuid.UUID) ([]domain.App, error) {
+	apps, err := s.taskStore.ListApps(ctx, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("list apps: %w", err)
+	}
+
+	return apps, nil
+}
+
 // ListTasks returns one page of the project's Tasks, oldest first.
 func (s *Service) ListTasks(ctx context.Context, params services.ListTasksParams) (paging.List[domain.TaskSummary], error) {
 	afterID, err := params.Paging.AfterID()

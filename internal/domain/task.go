@@ -24,6 +24,12 @@ type TaskRef struct {
 	Name string
 }
 
+// App is a worker program and the Tasks it declares.
+type App struct {
+	Name  string
+	Tasks []TaskRef
+}
+
 // TaskDefinition is one Task a worker declares. A nil field is unset.
 type TaskDefinition struct {
 	Name          string

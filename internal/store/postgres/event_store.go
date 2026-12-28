@@ -16,6 +16,7 @@ const idempotencyScopeEvent = "event"
 // key another call already holds returns that call's Event.
 func (s *Store) SendEvent(ctx context.Context, params store.SendEventParams) (uuid.UUID, error) {
 	eventID := params.Event.ID
+	created := false
 	err := s.db.WithTx(ctx, func(tx DB) error {
 		if params.IdempotencyKey != nil {
 			heldBy, claimed, err := s.claimIdempotencyKey(ctx, tx, idempotencyClaim{
@@ -35,13 +36,15 @@ func (s *Store) SendEvent(ctx context.Context, params store.SendEventParams) (uu
 			}
 		}
 
+		created = true
+
 		return s.createEvent(ctx, tx, params.Event)
 	})
 	if err != nil {
 		return uuid.Nil(), fmt.Errorf("send event in transaction: %w", err)
 	}
 
-	if eventID == params.Event.ID {
+	if created {
 		s.notifier.Notify(store.TopicEventInbox)
 	}
 

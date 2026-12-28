@@ -562,6 +562,7 @@ const idempotencyScopeInvoke = "invoke"
 // project has no such Task, and domain.ErrTaskArchived when it is archived.
 func (s *Store) InvokeTask(ctx context.Context, params store.InvokeTaskParams) (uuid.UUID, error) {
 	var runID uuid.UUID
+	created := false
 	err := s.db.WithTx(ctx, func(tx DB) error {
 		if params.IdempotencyKey != nil {
 			heldBy, claimed, err := s.claimIdempotencyKey(ctx, tx, idempotencyClaim{
@@ -603,6 +604,7 @@ func (s *Store) InvokeTask(ctx context.Context, params store.InvokeTaskParams) (
 		}
 
 		runID = params.ID
+		created = true
 
 		return nil
 	})
@@ -618,7 +620,7 @@ func (s *Store) InvokeTask(ctx context.Context, params store.InvokeTaskParams) (
 		return uuid.Nil(), fmt.Errorf("invoke task in transaction: %w", err)
 	}
 
-	if runID == params.ID && params.Delay == nil {
+	if created && params.Delay == nil {
 		s.notifier.Notify(store.TopicRunQueue)
 	}
 

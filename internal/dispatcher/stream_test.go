@@ -301,7 +301,7 @@ func TestClaimAllPushesTheAssigns(t *testing.T) {
 }
 
 func TestClaimAllAsksOnceForAnEmptyQueue(t *testing.T) {
-	shared, own := uuid.New(), uuid.New()
+	shared, own, other := uuid.New(), uuid.New(), uuid.New()
 	tests := []struct {
 		name    string
 		tasks   [][]uuid.UUID
@@ -311,6 +311,7 @@ func TestClaimAllAsksOnceForAnEmptyQueue(t *testing.T) {
 		{name: "the same task", tasks: [][]uuid.UUID{{shared}, {shared}, {shared}}, claimed: 1, want: 1},
 		{name: "a queue with more runs", tasks: [][]uuid.UUID{{shared}, {shared}, {shared}}, claimed: 2, want: 3},
 		{name: "different tasks", tasks: [][]uuid.UUID{{shared}, {own}}, want: 2},
+		{name: "some tasks in common", tasks: [][]uuid.UUID{{shared, own}, {shared, other}}, want: 2},
 	}
 
 	for _, tt := range tests {

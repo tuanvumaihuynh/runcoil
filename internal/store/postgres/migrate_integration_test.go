@@ -161,3 +161,46 @@ func TestIntegrationPartitionedTablesKeepTheirShape(t *testing.T) {
 		assert.ElementsMatch(t, before[table], f.tableShape(table), table)
 	}
 }
+
+func TestIntegrationRollbackKeepsRowsWrittenMeanwhile(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test")
+	}
+
+	f := newFixture(t)
+	ctx := context.Background()
+	lease := f.leasedRun(f.worker())
+
+	writer, err := f.pool.Begin(ctx)
+	require.NoError(t, err)
+	_, err = writer.Exec(ctx, `INSERT INTO steps (run_id, step_id, kind, status) VALUES ($1, 'charge', 'do', 'succeeded')`, lease.RunID)
+	require.NoError(t, err)
+
+	done := make(chan error, 1)
+	go func() { done <- goose.DownTo(stdlib.OpenDBFromPool(f.pool), "migrations", 20261209140000) }()
+
+	require.Eventually(t, func() bool {
+		return f.count(`SELECT count(*) FROM pg_locks WHERE NOT granted
+		                AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`) > 0
+	}, 10*time.Second, 10*time.Millisecond, "the rollback waits for the writer")
+	require.NoError(t, writer.Commit(ctx))
+	require.NoError(t, <-done)
+
+	assert.Equal(t, 1, f.count(`SELECT count(*) FROM steps`))
+}
+
+func TestIntegrationRollbackDropsWhatAPassDetached(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test")
+	}
+
+	f := newFixture(t)
+	db := stdlib.OpenDBFromPool(f.pool)
+	newest := f.partitionsOf("runs")[3]
+	f.exec(`ALTER TABLE steps DETACH PARTITION steps_legacy`)
+	f.exec(`ALTER TABLE runs DETACH PARTITION ` + newest)
+
+	require.NoError(t, goose.DownTo(db, "migrations", 20261209120000))
+	assert.Zero(t, f.count(`SELECT count(*) FROM pg_class WHERE relname IN ('steps_legacy', $1)`, newest))
+	require.NoError(t, goose.Up(db, "migrations"))
+}

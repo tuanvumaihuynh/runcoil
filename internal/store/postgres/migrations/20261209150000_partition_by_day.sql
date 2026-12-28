@@ -100,6 +100,25 @@ $$;
 -- +goose StatementEnd
 
 -- +goose Down
+-- Writers wait from here on, so the copies miss no row.
+LOCK TABLE runs, steps, events IN ACCESS EXCLUSIVE MODE;
+
+-- A retention pass cut short leaves expired partitions detached and not dropped. Their
+-- names would stop a later Up.
+-- +goose StatementBegin
+DO $$
+DECLARE
+    t record;
+BEGIN
+    FOR t IN SELECT relname FROM pg_class
+             WHERE relnamespace = current_schema()::regnamespace AND relkind = 'r' AND NOT relispartition
+               AND relname ~ '^(runs|steps|events)_(p[0-9]{8}|legacy)$' LOOP
+        EXECUTE format('DROP TABLE %I', t.relname);
+    END LOOP;
+END
+$$;
+-- +goose StatementEnd
+
 CREATE TABLE runs_plain (LIKE runs INCLUDING DEFAULTS INCLUDING CONSTRAINTS);
 INSERT INTO runs_plain SELECT * FROM runs;
 DROP TABLE runs;

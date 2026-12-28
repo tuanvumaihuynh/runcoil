@@ -86,7 +86,7 @@ func (c *Config) RegisterFlags(fs *pflag.FlagSet) {
 	fs.IntVar(&c.MaxLostAttempts, "run.max-lost-attempts", 5,
 		"How often a Run may lose its worker, which stopped while running it, before the Run fails with attempt_lost.")
 	fs.DurationVar(&c.RetentionMaxAge, "retention.max-age", 30*24*time.Hour,
-		"How long Runs, their Steps and Events are kept, counted from their creation. Runs that have not ended stay.")
+		"How long Runs and Events are kept, counted from their creation. Steps go with their Run. Runs that have not ended stay.")
 	fs.DurationVar(&c.RetentionInterval, "retention.interval", time.Hour,
 		"How often the partitions of the next days are made and the expired ones dropped.")
 }

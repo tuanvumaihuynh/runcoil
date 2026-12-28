@@ -573,7 +573,7 @@ func (s *Store) InvokeTask(ctx context.Context, params store.InvokeTaskParams) (
 			}
 		}
 
-		id, err := s.queries.RunCreateInvoked(ctx, tx, gen.RunCreateInvokedParams{
+		archived, err := s.queries.RunCreateInvoked(ctx, tx, gen.RunCreateInvokedParams{
 			ProjectID: params.ProjectID,
 			TaskID:    params.TaskID,
 			App:       params.App,
@@ -583,14 +583,18 @@ func (s *Store) InvokeTask(ctx context.Context, params store.InvokeTaskParams) (
 			Delay:     interval(params.Delay),
 		})
 		if isNoRowsError(err) {
-			return s.taskRefusal(ctx, tx, params)
+			return domain.ErrTaskNotFound
 		}
 
 		if err != nil {
 			return fmt.Errorf("create run: %w", err)
 		}
 
-		runID = id
+		if archived {
+			return domain.ErrTaskArchived
+		}
+
+		runID = params.ID
 
 		return nil
 	})
@@ -607,29 +611,6 @@ func (s *Store) InvokeTask(ctx context.Context, params store.InvokeTaskParams) (
 	}
 
 	return runID, nil
-}
-
-// taskRefusal returns why no Run of the Task could be made.
-func (s *Store) taskRefusal(ctx context.Context, tx DB, params store.InvokeTaskParams) error {
-	archived, err := s.queries.TaskIsArchived(ctx, tx, gen.TaskIsArchivedParams{
-		ProjectID: params.ProjectID,
-		TaskID:    params.TaskID,
-		App:       params.App,
-		Name:      params.Task,
-	})
-	if isNoRowsError(err) {
-		return domain.ErrTaskNotFound
-	}
-
-	if err != nil {
-		return fmt.Errorf("get archived task: %w", err)
-	}
-
-	if !archived {
-		return domain.ErrTaskNotFound
-	}
-
-	return domain.ErrTaskArchived
 }
 
 type idempotencyClaim struct {

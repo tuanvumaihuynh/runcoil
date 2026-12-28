@@ -48,7 +48,6 @@ const maxRetentionInterval = 24 * time.Hour
 // before the Task is archived. It outlasts a restart and a rolling deploy.
 const staleTaskGrace = time.Hour
 
-// staleTaskCheckInterval is how often stale Tasks are looked for.
 const staleTaskCheckInterval = time.Minute
 
 // partitionRetryInterval is how often PreparePartitions looks again for partitions that

@@ -21,7 +21,8 @@ WITH seen AS MATERIALIZED (
     CROSS JOIN LATERAL unnest(w.task_ids) AS declared (task_id)
     GROUP BY declared.task_id
 ), live_apps AS MATERIALIZED (
-    SELECT DISTINCT project_id, app FROM workers WHERE ended_at IS NULL
+    SELECT DISTINCT project_id, app FROM workers
+    WHERE ended_at IS NULL AND heartbeat_at > now() - $1::interval
 ), batch AS MATERIALIZED (
     SELECT t.id
     FROM tasks t
@@ -29,7 +30,7 @@ WITH seen AS MATERIALIZED (
     LEFT JOIN live_apps a ON a.project_id = t.project_id AND a.app = t.app
     WHERE t.archived_at IS NULL
       AND GREATEST(t.last_registered_at, seen.seen_at)
-          < now() - CASE WHEN a.app IS NULL THEN $1::interval ELSE $2::interval END
+          < now() - CASE WHEN a.app IS NULL THEN $2::interval ELSE $1::interval END
     LIMIT $3::integer
     FOR UPDATE OF t SKIP LOCKED
 ), removed_schedules AS (
@@ -43,17 +44,18 @@ WHERE id IN (SELECT id FROM batch)
 `
 
 type TaskArchiveStaleParams struct {
-	MaxAge    pgtype.Interval
 	Grace     pgtype.Interval
+	MaxAge    pgtype.Interval
 	BatchSize int32
 }
 
 // Archives at most @batch_size Tasks that no worker declared for @grace while their App has
 // a live worker, or for @max_age while it has none, and removes their schedules and
-// triggers. SKIP LOCKED leaves a Task that a Register is storing. A Register that committed
+// triggers. After a server outage a worker that is gone has no ended_at yet, so a live one
+// also needs a recent heartbeat. SKIP LOCKED leaves a Task that a Register is storing. A Register that committed
 // after this statement's snapshot is seen only in the locked row, by last_registered_at.
 func (q *Queries) TaskArchiveStale(ctx context.Context, db DBTX, arg TaskArchiveStaleParams) (int64, error) {
-	result, err := db.Exec(ctx, taskArchiveStale, arg.MaxAge, arg.Grace, arg.BatchSize)
+	result, err := db.Exec(ctx, taskArchiveStale, arg.Grace, arg.MaxAge, arg.BatchSize)
 	if err != nil {
 		return 0, err
 	}
@@ -126,36 +128,6 @@ func (q *Queries) TaskGet(ctx context.Context, db DBTX, arg TaskGetParams) (Task
 		&i.LastRunCreatedAt,
 	)
 	return i, err
-}
-
-const taskIsArchived = `-- name: TaskIsArchived :one
-SELECT (archived_at IS NOT NULL)::boolean AS archived
-FROM tasks
-WHERE project_id = $1::uuid
-  AND CASE WHEN $2::uuid IS NULL
-           THEN app = $3::text AND name = $4::text
-           ELSE id = $2::uuid
-      END
-`
-
-type TaskIsArchivedParams struct {
-	ProjectID uuid.UUID
-	TaskID    *uuid.UUID
-	App       string
-	Name      string
-}
-
-// Named as in RunCreateInvoked.
-func (q *Queries) TaskIsArchived(ctx context.Context, db DBTX, arg TaskIsArchivedParams) (bool, error) {
-	row := db.QueryRow(ctx, taskIsArchived,
-		arg.ProjectID,
-		arg.TaskID,
-		arg.App,
-		arg.Name,
-	)
-	var archived bool
-	err := row.Scan(&archived)
-	return archived, err
 }
 
 const taskList = `-- name: TaskList :many

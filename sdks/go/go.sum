@@ -6,8 +6,8 @@ github.com/coder/websocket v1.8.15 h1:6B2JPeOGlpff2Uz6vOEH1Vzpi0iUz20A+lPVhPHtNU
 github.com/coder/websocket v1.8.15/go.mod h1:NX3SzP+inril6yawo5CQXx8+fk145lPDC6pumgx0mVg=
 github.com/google/go-cmp v0.7.0 h1:wk8382ETsv4JYUZwIsn6YpYiWiBsYLSJiTsyBybVuN8=
 github.com/google/go-cmp v0.7.0/go.mod h1:pXiqmnSA92OHEEa9HXL2W4E7lf9JzCmGVUdgjX3N/iU=
-github.com/runcoil/runcoil/proto v0.1.8 h1:IGIubXkpamM/pN2iW9M65pQnab4R5Eu/KMQOyPw5yVM=
-github.com/runcoil/runcoil/proto v0.1.8/go.mod h1:fILo6gyU9EkEuY5mxcEdSWaDqv5SEzu3fofvnrTF180=
+github.com/runcoil/runcoil/proto v0.1.9 h1:+YMTmcpBgZ+lACzEreAqY+VH00IQIaXGGCmwJz9WXoM=
+github.com/runcoil/runcoil/proto v0.1.9/go.mod h1:FFomhCMVn0Brt5x+Gk/yUoM44ULnJOAJNNg1EokT7jA=
 github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWDWE=
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
 go.yaml.in/yaml/v3 v3.0.6 h1:zcDfvjXEqTQmpjniUBLc91xYJMB2c4QOFxEF/LCEckM=

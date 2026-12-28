@@ -19,6 +19,15 @@ export function useTasks(projectId: string) {
   });
 }
 
+export function useApps(projectId: string) {
+  return api.useQuery(
+    "get",
+    "/projects/{projectId}/apps",
+    { params: { path: { projectId } } },
+    { refetchInterval: 30_000 },
+  );
+}
+
 export function useTask(projectId: string, taskId: string) {
   return api.useQuery(
     "get",

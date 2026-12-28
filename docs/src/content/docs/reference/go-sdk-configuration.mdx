@@ -46,7 +46,7 @@ go get github.com/runcoil/runcoil/sdks/go
 | Option | Default | Limit | Meaning |
 | --- | --- | --- | --- |
 | `runcoil.Retry(policy)` | The server default | See [Retry policy](#retry-policy) | Retry policy of the Steps of the Task |
-| `runcoil.StartDeadline(d)` | No deadline | Greater than 0 | Fails a Run that has not started within `d` |
+| `runcoil.StartDeadline(d)` | No deadline; a [scheduled Run](/concepts/schedules/#no-free-worker) gets one | Greater than 0 | Fails a Run that has not started within `d` |
 | `runcoil.Timeout(d)` | No timeout | At least 1ms | Cancels an attempt that runs longer than `d`, and fails the Run with `timeout`. See [Timeouts](/concepts/tasks-and-runs/#timeouts) |
 | `runcoil.Cron(expr, opts...)` | No schedule | One per Task | Makes a Run at each tick of `expr`, in UTC. See [Schedules](/concepts/schedules/) |
 | `runcoil.OnEvent(name)` | No trigger | At most 32 per Task | Makes a Run for each Event named `name`, with its data as input. See [Event triggers](/concepts/events/#event-triggers) |

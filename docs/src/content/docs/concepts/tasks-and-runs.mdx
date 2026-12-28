@@ -62,7 +62,7 @@ A Run fails in one of these cases:
 - The handler returns an error. When that error is the final error of a Step, the Run records the ID of the Step.
 - The handler panics.
 - The output cannot be encoded to JSON.
-- The Run does not start before its start deadline. `runcoil.StartDeadline(d)` sets the deadline on a Task. Without it, a Run waits for a free worker as long as it takes.
+- The Run does not start before its start deadline. `runcoil.StartDeadline(d)` sets the deadline on a Task. Without it, a Run waits for a free worker as long as it takes, except a [scheduled Run](/concepts/schedules/#no-free-worker), which gets a default deadline.
 - An attempt runs past the [timeout](#timeouts) of its Task. The Run fails with the code `timeout`.
 
 An error that the handler returns outside any Step fails the Run at once, with no retry. To retry work, put it in a [Step](/concepts/steps/).

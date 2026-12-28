@@ -63,6 +63,34 @@ func (q *Queries) SessionDeleteByUser(ctx context.Context, db DBTX, userID uuid.
 	return err
 }
 
+const sessionDeleteEnded = `-- name: SessionDeleteEnded :execrows
+WITH batch AS MATERIALIZED (
+    SELECT token_hash
+    FROM sessions
+    WHERE expires_at <= now() OR last_seen_at <= now() - $1::interval
+    LIMIT $2::integer
+    FOR UPDATE SKIP LOCKED
+)
+DELETE FROM sessions s
+USING batch
+WHERE s.token_hash = batch.token_hash
+`
+
+type SessionDeleteEndedParams struct {
+	MaxInactive pgtype.Interval
+	BatchSize   int32
+}
+
+// FOR UPDATE checks the row again, so a session that a request just touched stays.
+// MATERIALIZED as in IdempotencyKeyDeleteExpired.
+func (q *Queries) SessionDeleteEnded(ctx context.Context, db DBTX, arg SessionDeleteEndedParams) (int64, error) {
+	result, err := db.Exec(ctx, sessionDeleteEnded, arg.MaxInactive, arg.BatchSize)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const sessionDeleteOthers = `-- name: SessionDeleteOthers :exec
 DELETE FROM sessions
 WHERE user_id = $1::uuid

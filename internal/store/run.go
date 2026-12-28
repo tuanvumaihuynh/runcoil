@@ -25,6 +25,9 @@ type RunStore interface {
 	ListRuns(ctx context.Context, params ListRunsParams) ([]domain.RunSummary, error)
 	GetRunDetail(ctx context.Context, projectID, runID uuid.UUID) (domain.RunDetail, error)
 	InvokeTask(ctx context.Context, params InvokeTaskParams) (uuid.UUID, error)
+	// DeleteExpiredIdempotencyKeys deletes at most batchSize idempotency keys past their
+	// expiry, and returns how many.
+	DeleteExpiredIdempotencyKeys(ctx context.Context, batchSize int) (int, error)
 }
 
 // InvokeTaskParams is a new Run of the Task with the ID TaskID, or with no TaskID the Task

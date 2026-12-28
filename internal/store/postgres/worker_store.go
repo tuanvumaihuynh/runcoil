@@ -514,3 +514,15 @@ func (s *Store) addTaskNames(ctx context.Context, projectID uuid.UUID, rows []ge
 
 	return records, nil
 }
+
+func (s *Store) DeleteEndedWorkers(ctx context.Context, maxAge time.Duration, batchSize int) (int, error) {
+	n, err := s.queries.WorkerDeleteEnded(ctx, s.db, gen.WorkerDeleteEndedParams{
+		MaxAge:    interval(&maxAge),
+		BatchSize: int32(batchSize), //nolint:gosec // A small batch size.
+	})
+	if err != nil {
+		return 0, fmt.Errorf("delete ended workers: %w", err)
+	}
+
+	return int(n), nil
+}

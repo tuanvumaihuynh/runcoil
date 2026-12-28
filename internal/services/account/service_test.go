@@ -18,6 +18,7 @@ import (
 type fakeStore struct {
 	store.UserStore
 	store.ProjectStore
+	store.SessionStore
 
 	users    []domain.User
 	sessions map[string]domain.User

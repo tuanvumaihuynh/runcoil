@@ -105,3 +105,16 @@ WHERE project_id = @project_id::uuid
   AND ended_at IS NULL
   AND @task_id::uuid = ANY (task_ids)
 ORDER BY id DESC;
+
+-- name: WorkerDeleteEnded :execrows
+-- MATERIALIZED as in IdempotencyKeyDeleteExpired.
+WITH batch AS MATERIALIZED (
+    SELECT id
+    FROM workers
+    WHERE ended_at IS NOT NULL AND ended_at < now() - @max_age::interval
+    LIMIT @batch_size::integer
+    FOR UPDATE SKIP LOCKED
+)
+DELETE FROM workers w
+USING batch
+WHERE w.id = batch.id;

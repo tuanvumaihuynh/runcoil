@@ -21,6 +21,9 @@ type WorkerStore interface {
 	EndDeadWorkers(ctx context.Context, ttl time.Duration, maxLost, batchSize int) (domain.DeadWorkers, error)
 	ListLiveWorkers(ctx context.Context, params ListWorkersParams) ([]domain.WorkerRecord, error)
 	ListEndedWorkers(ctx context.Context, params ListWorkersParams) ([]domain.WorkerRecord, error)
+	// DeleteEndedWorkers deletes at most batchSize worker sessions that ended longer than
+	// maxAge ago, and returns how many.
+	DeleteEndedWorkers(ctx context.Context, maxAge time.Duration, batchSize int) (int, error)
 }
 
 // ListWorkersParams asks for at most Limit workers of a project, newest first, after

@@ -47,3 +47,17 @@ WHERE user_id = @user_id::uuid
 -- name: SessionDeleteByUser :exec
 DELETE FROM sessions
 WHERE user_id = @user_id::uuid;
+
+-- name: SessionDeleteEnded :execrows
+-- FOR UPDATE checks the row again, so a session that a request just touched stays.
+-- MATERIALIZED as in IdempotencyKeyDeleteExpired.
+WITH batch AS MATERIALIZED (
+    SELECT token_hash
+    FROM sessions
+    WHERE expires_at <= now() OR last_seen_at <= now() - @max_inactive::interval
+    LIMIT @batch_size::integer
+    FOR UPDATE SKIP LOCKED
+)
+DELETE FROM sessions s
+USING batch
+WHERE s.token_hash = batch.token_hash;

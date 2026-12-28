@@ -76,6 +76,33 @@ func (q *Queries) WorkerCreate(ctx context.Context, db DBTX, arg WorkerCreatePar
 	return err
 }
 
+const workerDeleteEnded = `-- name: WorkerDeleteEnded :execrows
+WITH batch AS MATERIALIZED (
+    SELECT id
+    FROM workers
+    WHERE ended_at IS NOT NULL AND ended_at < now() - $1::interval
+    LIMIT $2::integer
+    FOR UPDATE SKIP LOCKED
+)
+DELETE FROM workers w
+USING batch
+WHERE w.id = batch.id
+`
+
+type WorkerDeleteEndedParams struct {
+	MaxAge    pgtype.Interval
+	BatchSize int32
+}
+
+// MATERIALIZED as in IdempotencyKeyDeleteExpired.
+func (q *Queries) WorkerDeleteEnded(ctx context.Context, db DBTX, arg WorkerDeleteEndedParams) (int64, error) {
+	result, err := db.Exec(ctx, workerDeleteEnded, arg.MaxAge, arg.BatchSize)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const workerDeregister = `-- name: WorkerDeregister :one
 UPDATE workers
 SET ended_at = now(), end_reason = 'deregistered', stream_id = NULL

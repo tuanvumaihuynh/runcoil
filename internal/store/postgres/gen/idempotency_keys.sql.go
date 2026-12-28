@@ -47,6 +47,31 @@ func (q *Queries) IdempotencyKeyClaim(ctx context.Context, db DBTX, arg Idempote
 	return target_id, err
 }
 
+const idempotencyKeyDeleteExpired = `-- name: IdempotencyKeyDeleteExpired :execrows
+WITH batch AS MATERIALIZED (
+    SELECT project_id, scope, key
+    FROM idempotency_keys
+    WHERE expires_at < now()
+    LIMIT $1::integer
+    FOR UPDATE SKIP LOCKED
+)
+DELETE FROM idempotency_keys k
+USING batch
+WHERE k.project_id = batch.project_id
+  AND k.scope = batch.scope
+  AND k.key = batch.key
+`
+
+// SKIP LOCKED leaves a key that a claim is renewing. MATERIALIZED picks the batch once: the
+// planner may run a subquery again for each row, and delete more than the batch.
+func (q *Queries) IdempotencyKeyDeleteExpired(ctx context.Context, db DBTX, batchSize int32) (int64, error) {
+	result, err := db.Exec(ctx, idempotencyKeyDeleteExpired, batchSize)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const idempotencyKeyGet = `-- name: IdempotencyKeyGet :one
 SELECT target_id
 FROM idempotency_keys

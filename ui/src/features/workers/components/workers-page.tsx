@@ -101,7 +101,7 @@ export function WorkersPage({ projectId, state, onStateChange }: WorkersPageProp
                 )}
               </>
             ) : (
-              "No Worker has ended yet."
+              "No ended Workers."
             )
           }
         />

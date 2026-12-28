@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 	"uuid"
 
@@ -143,6 +144,9 @@ type fakePartitionStore struct {
 	block   chan struct{}
 	err     error
 	missing []string
+	// missingFor is how many calls of MissingPartitions return missing; 0 is all of them.
+	missingFor int
+	checks     int
 }
 
 func (f *fakePartitionStore) CreatePartitions(_ context.Context, daysAhead int) ([]string, error) {
@@ -160,6 +164,11 @@ func (f *fakePartitionStore) CreatePartitions(_ context.Context, daysAhead int) 
 func (f *fakePartitionStore) MissingPartitions(_ context.Context, daysAhead int) ([]string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+
+	f.checks++
+	if f.missingFor > 0 && f.checks > f.missingFor {
+		return nil, nil
+	}
 
 	return f.missing, nil
 }
@@ -352,9 +361,9 @@ func TestConfigValidate(t *testing.T) {
 		{name: "events", modify: func(c *Config) { c.EventProcessInterval = 0 }, want: "event process interval must be greater than 0"},
 		{name: "lost attempts negative", modify: func(c *Config) { c.MaxLostAttempts = -1 }, want: "max lost attempts must be between 0 and 100"},
 		{name: "lost attempts too many", modify: func(c *Config) { c.MaxLostAttempts = 101 }, want: "max lost attempts must be between 0 and 100"},
-		{name: "retention under a day", modify: func(c *Config) { c.RetentionMaxAge = 23 * time.Hour }, want: "retention max age must be between 24h0m0s and 87600h0m0s"},
+		{name: "retention under a day", modify: func(c *Config) { c.RetentionMaxAge = 23 * time.Hour }, want: "retention max age must be between 24h0m0s and 2880h0m0s"},
 		{name: "retention interval", modify: func(c *Config) { c.RetentionInterval = 0 }, want: "retention interval must be greater than 0 and at most 24h0m0s"},
-		{name: "retention over ten years", modify: func(c *Config) { c.RetentionMaxAge = 87601 * time.Hour }, want: "retention max age must be between 24h0m0s and 87600h0m0s"},
+		{name: "retention over 120 days", modify: func(c *Config) { c.RetentionMaxAge = 2881 * time.Hour }, want: "retention max age must be between 24h0m0s and 2880h0m0s"},
 		{name: "retention interval over a day", modify: func(c *Config) { c.RetentionInterval = 25 * time.Hour }, want: "retention interval must be greater than 0 and at most 24h0m0s"},
 	}
 
@@ -454,4 +463,28 @@ func TestPreparePartitionsAtBootFailsWithoutTodayOrTomorrow(t *testing.T) {
 	s := New(testConfig(), slog.New(slog.DiscardHandler), &fakeRunStore{}, &fakeWorkerStore{}, partitions, &fakeCanceller{})
 
 	require.ErrorContains(t, s.PreparePartitions(context.Background()), "runs_p20261210")
+}
+
+func TestPreparePartitionsAtBootWaitsForAnotherServer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		partitions := &fakePartitionStore{missing: []string{"runs_p20261210"}, missingFor: 3}
+		s := New(testConfig(), slog.New(slog.DiscardHandler), &fakeRunStore{}, &fakeWorkerStore{}, partitions, &fakeCanceller{})
+
+		require.NoError(t, s.PreparePartitions(t.Context()))
+
+		creates, _, _ := partitions.calls()
+		assert.Equal(t, 4, creates, "each try also asks for the lock again")
+	})
+}
+
+func TestPreparePartitionsAtBootStopsWaitingWithTheContext(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		partitions := &fakePartitionStore{missing: []string{"runs_p20261210"}}
+		s := New(testConfig(), slog.New(slog.DiscardHandler), &fakeRunStore{}, &fakeWorkerStore{}, partitions, &fakeCanceller{})
+
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+
+		require.ErrorIs(t, s.PreparePartitions(ctx), context.DeadlineExceeded)
+	})
 }

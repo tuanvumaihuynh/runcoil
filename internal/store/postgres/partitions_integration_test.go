@@ -2,11 +2,18 @@ package postgres_test
 
 import (
 	"context"
+	"fmt"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/runcoil/runcoil/internal/domain"
+	"github.com/runcoil/runcoil/internal/store/postgres/gen"
 )
 
 // partitionsOf lists the partitions of parent by name.
@@ -208,4 +215,90 @@ func TestIntegrationPartitionPassSkipsWhileAnotherServerHoldsTheLock(t *testing.
 	created, err = f.store.CreatePartitions(ctx, 6)
 	require.NoError(t, err)
 	assert.Len(t, created, 6)
+}
+
+// Every move of a Run between the hot tables is one statement, and so is the pass's check of
+// them, so a pass never sees the Run in none of them.
+func TestIntegrationRetentionKeepsAMovingRun(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test")
+	}
+
+	f := newFixture(t)
+	ctx := context.Background()
+	workerID := f.worker()
+	lease := f.leasedRun(workerID)
+	q := gen.Queries{}
+
+	// One pass first, so the empty future days are gone and every later pass checks only
+	// the legacy partitions, which hold the Run and its Steps.
+	_, err := f.store.DropExpiredPartitions(ctx, -96*time.Hour)
+	require.NoError(t, err)
+
+	var stop atomic.Bool
+	var passes atomic.Int64
+	var dropped []string
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+
+	wg.Go(func() {
+		for !stop.Load() {
+			res, err := f.store.DropExpiredPartitions(ctx, -96*time.Hour)
+			if !assert.NoError(t, err) {
+				return
+			}
+
+			mu.Lock()
+			dropped = append(dropped, res.Dropped...)
+			mu.Unlock()
+			passes.Add(1)
+		}
+	})
+
+	claim := func() domain.Lease {
+		rows, err := q.LeaseClaim(ctx, f.pool, gen.LeaseClaimParams{WorkerID: workerID, TaskIds: []uuid.UUID{f.taskID}, Slots: 1})
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+
+		return domain.Lease{RunID: rows[0].RunID, Epoch: rows[0].LeaseEpoch}
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for i := 0; time.Now().Before(deadline); i++ {
+		// lease -> run_delayed, and a sleep Step.
+		_, err := f.store.Sleep(ctx, domain.SleepParams{WorkerID: workerID, Lease: lease, StepID: fmt.Sprintf("nap-%d", i)})
+		require.NoError(t, err)
+
+		// run_delayed -> run_queue -> run_leases.
+		n, err := f.store.PromoteDueDelayed(ctx, 10)
+		require.NoError(t, err)
+		require.Equal(t, 1, n)
+		lease = claim()
+
+		// run_leases -> run_waits -> run_queue (a timed-out wait) -> run_leases.
+		_, err = f.store.WaitForEvent(ctx, domain.WaitParams{
+			WorkerID: workerID, Lease: lease, StepID: fmt.Sprintf("wait-%d", i), EventName: "never", EventKey: "k",
+		})
+		require.NoError(t, err)
+		n, err = f.store.ExpireWaits(ctx, 10)
+		require.NoError(t, err)
+		require.Equal(t, 1, n)
+		lease = claim()
+	}
+
+	stop.Store(true)
+	wg.Wait()
+
+	require.Greater(t, passes.Load(), int64(20), "the passes must overlap the moves")
+	assert.NotContains(t, dropped, "runs_legacy")
+	assert.NotContains(t, dropped, "steps_legacy")
+	assert.Equal(t, 1, f.count(`SELECT count(*) FROM runs WHERE id = $1`, lease.RunID))
+	assert.Positive(t, f.count(`SELECT count(*) FROM steps WHERE run_id = $1`, lease.RunID))
+
+	// Once the Run ends, the next pass drops its day.
+	_, err = f.store.FinishRun(ctx, workerID, lease, domain.RunEnd{Status: domain.RunStatusSucceeded})
+	require.NoError(t, err)
+	res, err := f.store.DropExpiredPartitions(ctx, -96*time.Hour)
+	require.NoError(t, err)
+	assert.Subset(t, res.Dropped, []string{"runs_legacy", "steps_legacy"})
 }

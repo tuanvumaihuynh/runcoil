@@ -36,12 +36,17 @@ const partitionDaysNeeded = 1
 // minRetentionMaxAge keeps at least one whole day of partitions.
 const minRetentionMaxAge = 24 * time.Hour
 
-// maxRetentionMaxAge keeps the cutoff of a pass far after 1970, where UUIDv7 keys start.
-const maxRetentionMaxAge = 10 * 365 * 24 * time.Hour
+// maxRetentionMaxAge bounds the number of partitions. A claim locks every partition of
+// runs, so with too many of them PostgreSQL runs out of room for locks and claims fail.
+const maxRetentionMaxAge = 120 * 24 * time.Hour
 
 // maxRetentionInterval keeps a pass at least once a day, well within the days whose
 // partitions a pass makes ahead: a server that went longer would meet a day with none.
 const maxRetentionInterval = 24 * time.Hour
+
+// partitionRetryInterval is how often PreparePartitions looks again for partitions that
+// another server is making.
+const partitionRetryInterval = 500 * time.Millisecond
 
 // Config is how often each job of the scheduler runs, and what the reaper allows.
 type Config struct {
@@ -181,22 +186,38 @@ func New(
 // PreparePartitions makes the partitions of today and the next days that do not exist yet.
 // main calls it at boot, before any Run or Event can be written. It fails only when today
 // or tomorrow has no partition: a failure on the days after is logged, and the retention
-// pass tries again.
+// pass tries again. While another server holds the partition lock, it waits for that server
+// to make them, or for the lock.
 func (s *Service) PreparePartitions(ctx context.Context) error {
-	if err := s.createPartitions(ctx); err != nil {
-		s.logger.WarnContext(ctx, "create partitions failed", slog.Any("error", err))
-	}
+	for waiting := false; ; waiting = true {
+		createErr := s.createPartitions(ctx)
+		if createErr != nil {
+			s.logger.WarnContext(ctx, "create partitions failed", slog.Any("error", createErr))
+		}
 
-	missing, err := s.partitionStore.MissingPartitions(ctx, partitionDaysNeeded)
-	if err != nil {
-		return fmt.Errorf("find missing partitions: %w", err)
-	}
+		missing, err := s.partitionStore.MissingPartitions(ctx, partitionDaysNeeded)
+		if err != nil {
+			return fmt.Errorf("find missing partitions: %w", err)
+		}
 
-	if len(missing) > 0 {
-		return fmt.Errorf("partitions missing for today or tomorrow: %v", missing)
-	}
+		if len(missing) == 0 {
+			return nil
+		}
 
-	return nil
+		if createErr != nil {
+			return fmt.Errorf("partitions missing for today or tomorrow: %v: %w", missing, createErr)
+		}
+
+		if !waiting {
+			s.logger.InfoContext(ctx, "waiting for another server to make partitions", slog.Any("partitions", missing))
+		}
+
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("wait for partitions %v: %w", missing, ctx.Err())
+		case <-time.After(partitionRetryInterval):
+		}
+	}
 }
 
 func (s *Service) createPartitions(ctx context.Context) error {

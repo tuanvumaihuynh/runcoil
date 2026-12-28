@@ -17,12 +17,18 @@ import (
 )
 
 type fakeTaskStore struct {
+	apps  []domain.App
 	tasks []domain.TaskSummary
 	task  domain.TaskDetail
 	err   error
 
 	listed store.ListTasksParams
 	gotIDs [2]uuid.UUID
+}
+
+func (f *fakeTaskStore) ListApps(_ context.Context, projectID uuid.UUID) ([]domain.App, error) {
+	f.gotIDs[0] = projectID
+	return f.apps, f.err
 }
 
 func (f *fakeTaskStore) ListTasks(_ context.Context, params store.ListTasksParams) ([]domain.TaskSummary, error) {
@@ -33,6 +39,22 @@ func (f *fakeTaskStore) ListTasks(_ context.Context, params store.ListTasksParam
 func (f *fakeTaskStore) GetTaskDetail(_ context.Context, projectID, taskID uuid.UUID) (domain.TaskDetail, error) {
 	f.gotIDs = [2]uuid.UUID{projectID, taskID}
 	return f.task, f.err
+}
+
+func TestListApps(t *testing.T) {
+	projectID := uuid.NewV7()
+	taskStore := &fakeTaskStore{apps: []domain.App{{Name: "shop", Tasks: []domain.TaskRef{{ID: uuid.NewV7(), Name: "charge"}}}}}
+
+	apps, err := New(taskStore).ListApps(context.Background(), projectID)
+	require.NoError(t, err)
+
+	assert.Equal(t, taskStore.apps, apps)
+	assert.Equal(t, projectID, taskStore.gotIDs[0])
+
+	storeErr := errors.New("down")
+	_, err = New(&fakeTaskStore{err: storeErr}).ListApps(context.Background(), projectID)
+
+	require.ErrorIs(t, err, storeErr)
 }
 
 func TestListTasks(t *testing.T) {

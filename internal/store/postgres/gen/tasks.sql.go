@@ -164,6 +164,39 @@ func (q *Queries) TaskList(ctx context.Context, db DBTX, arg TaskListParams) ([]
 	return items, nil
 }
 
+const taskListNames = `-- name: TaskListNames :many
+SELECT app, id, name
+FROM tasks
+WHERE project_id = $1::uuid
+ORDER BY app, name
+`
+
+type TaskListNamesRow struct {
+	App  string
+	ID   uuid.UUID
+	Name string
+}
+
+func (q *Queries) TaskListNames(ctx context.Context, db DBTX, projectID uuid.UUID) ([]TaskListNamesRow, error) {
+	rows, err := db.Query(ctx, taskListNames, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TaskListNamesRow{}
+	for rows.Next() {
+		var i TaskListNamesRow
+		if err := rows.Scan(&i.App, &i.ID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const taskListNamesByIDs = `-- name: TaskListNamesByIDs :many
 SELECT id, name
 FROM tasks

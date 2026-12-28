@@ -1,3 +1,64 @@
+AppTask:
+  type: object
+  description: A Task as its App lists it.
+  additionalProperties: false
+  properties:
+    id:
+      type: string
+      format: uuid
+      description: The Task's ID.
+      example: 019a5b1e-7c2d-7000-8000-4b1d2c3e4f54
+      x-order: 1
+    name:
+      type: string
+      description: The Task's name.
+      example: nightly-report
+      x-order: 2
+  required:
+    - id
+    - name
+
+App:
+  type: object
+  description: An App and the Tasks it declares.
+  additionalProperties: false
+  properties:
+    name:
+      type: string
+      description: The App's name.
+      example: shop
+      x-order: 1
+    tasks:
+      type: array
+      description: The App's Tasks, sorted by name.
+      x-order: 2
+      example:
+        - id: 019a5b1e-7c2d-7000-8000-4b1d2c3e4f54
+          name: nightly-report
+      items:
+        $ref: "#/AppTask"
+  required:
+    - name
+    - tasks
+
+AppList:
+  type: object
+  description: Every App of a project, sorted by name.
+  additionalProperties: false
+  properties:
+    apps:
+      type: array
+      description: The Apps.
+      example:
+        - name: shop
+          tasks:
+            - id: 019a5b1e-7c2d-7000-8000-4b1d2c3e4f54
+              name: nightly-report
+      items:
+        $ref: "#/App"
+  required:
+    - apps
+
 TaskSchedule:
   type: object
   description: The schedule a Task declares, read in UTC.

@@ -99,6 +99,22 @@ func TestRunDetailFromRow(t *testing.T) {
 	assert.Nil(t, run.Waiting)
 }
 
+func TestAppsFromRows(t *testing.T) {
+	charge, refund, welcome := uuid.NewV7(), uuid.NewV7(), uuid.NewV7()
+
+	apps := appsFromRows([]gen.TaskListNamesRow{
+		{App: "billing", ID: charge, Name: "charge"},
+		{App: "billing", ID: refund, Name: "refund"},
+		{App: "emails", ID: welcome, Name: "welcome"},
+	})
+
+	assert.Equal(t, []domain.App{
+		{Name: "billing", Tasks: []domain.TaskRef{{ID: charge, Name: "charge"}, {ID: refund, Name: "refund"}}},
+		{Name: "emails", Tasks: []domain.TaskRef{{ID: welcome, Name: "welcome"}}},
+	}, apps)
+	assert.Empty(t, appsFromRows(nil))
+}
+
 func TestTaskSummaryFromRow(t *testing.T) {
 	now := time.Date(2026, 11, 16, 8, 0, 0, 0, time.UTC)
 	runID := uuid.NewV7()

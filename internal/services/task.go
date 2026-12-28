@@ -10,6 +10,7 @@ import (
 
 // TaskService reads the Tasks of a project with their schedules.
 type TaskService interface {
+	ListApps(ctx context.Context, projectID uuid.UUID) ([]domain.App, error)
 	ListTasks(ctx context.Context, params ListTasksParams) (paging.List[domain.TaskSummary], error)
 	GetTask(ctx context.Context, params GetTaskParams) (domain.TaskDetail, error)
 }

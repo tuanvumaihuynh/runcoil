@@ -22,6 +22,12 @@ FROM tasks
 WHERE project_id = @project_id::uuid
   AND id = ANY (@ids::uuid[]);
 
+-- name: TaskListNames :many
+SELECT app, id, name
+FROM tasks
+WHERE project_id = @project_id::uuid
+ORDER BY app, name;
+
 -- name: TaskList :many
 WITH page AS (
     SELECT t.id, t.project_id, t.app, t.name, t.last_registered_at

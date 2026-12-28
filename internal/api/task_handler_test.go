@@ -22,6 +22,7 @@ var (
 )
 
 type fakeTaskService struct {
+	apps  []domain.App
 	tasks []domain.TaskSummary
 	task  domain.TaskDetail
 	err   error
@@ -30,6 +31,11 @@ type fakeTaskService struct {
 	listedPaging  paging.Params
 	gotProject    uuid.UUID
 	gotTask       uuid.UUID
+}
+
+func (f *fakeTaskService) ListApps(_ context.Context, projectID uuid.UUID) ([]domain.App, error) {
+	f.listedProject = projectID
+	return f.apps, f.err
 }
 
 func (f *fakeTaskService) ListTasks(_ context.Context, params services.ListTasksParams) (paging.List[domain.TaskSummary], error) {
@@ -42,6 +48,37 @@ func (f *fakeTaskService) GetTask(_ context.Context, params services.GetTaskPara
 	f.gotProject = params.ProjectID
 	f.gotTask = params.TaskID
 	return f.task, f.err
+}
+
+func TestListApps(t *testing.T) {
+	appsPath := "/api/v1/projects/" + testProjectID.String() + "/apps"
+
+	t.Run("apps", func(t *testing.T) {
+		accountService := &fakeAccountService{user: testUser}
+		taskService := &fakeTaskService{apps: []domain.App{
+			{Name: "billing", Tasks: []domain.TaskRef{{ID: testTaskID, Name: "charge"}, {ID: testRunID, Name: "refund"}}},
+		}}
+		h := newTestServer(t, Config{Port: 8080}, testServices{account: accountService, task: taskService})
+
+		rec := do(t, h, call{method: http.MethodGet, path: appsPath, token: testToken})
+
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		assert.JSONEq(t, `{"apps":[{"name":"billing","tasks":[
+			{"id":"019a5b1e-7c2d-7000-8000-4b1d2c3e4f54","name":"charge"},
+			{"id":"019a5b1e-7c2d-7000-8000-4b1d2c3e4f55","name":"refund"}
+		]}]}`, rec.Body.String())
+		assert.Equal(t, domain.PermissionTasksRead, accountService.authorizedPermission)
+		assert.Equal(t, testProjectID, taskService.listedProject)
+	})
+
+	t.Run("no apps", func(t *testing.T) {
+		h := newTestServer(t, Config{Port: 8080}, testServices{account: &fakeAccountService{user: testUser}, task: &fakeTaskService{}})
+
+		rec := do(t, h, call{method: http.MethodGet, path: appsPath, token: testToken})
+
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		assert.JSONEq(t, `{"apps":[]}`, rec.Body.String())
+	})
 }
 
 func TestListTasks(t *testing.T) {

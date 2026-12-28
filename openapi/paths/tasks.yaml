@@ -1,3 +1,37 @@
+apps:
+  get:
+    operationId: listApps
+    summary: List the Apps of a project
+    description: Returns every App of the project with the ID and name of each of its Tasks, both sorted by name.
+    tags:
+      - Tasks
+    x-runcoil-permission: tasks:read
+    parameters:
+      - name: projectId
+        in: path
+        description: The project's ID.
+        required: true
+        schema:
+          type: string
+          format: uuid
+          example: 019a5b1e-7c2d-7000-8000-4b1d2c3e4f51
+    responses:
+      "200":
+        description: The project's Apps
+        content:
+          application/json:
+            schema:
+              $ref: "../components/schemas/tasks.yaml#/AppList"
+      "400":
+        $ref: "../components/responses.yaml#/InvalidRequest"
+        description: "invalid_request: projectId is not a UUID"
+      "401":
+        $ref: "../components/responses.yaml#/Unauthenticated"
+        description: "unauthenticated: no live session"
+      "404":
+        $ref: "../components/responses.yaml#/NotFound"
+        description: "not_found: the project does not exist, or the caller is not a member"
+
 tasks:
   get:
     operationId: listTasks

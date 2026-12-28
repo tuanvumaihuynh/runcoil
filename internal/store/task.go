@@ -9,6 +9,7 @@ import (
 
 // TaskStore reads the Tasks of a project with their schedules.
 type TaskStore interface {
+	ListApps(ctx context.Context, projectID uuid.UUID) ([]domain.App, error)
 	ListTasks(ctx context.Context, params ListTasksParams) ([]domain.TaskSummary, error)
 	GetTaskDetail(ctx context.Context, projectID, taskID uuid.UUID) (domain.TaskDetail, error)
 }

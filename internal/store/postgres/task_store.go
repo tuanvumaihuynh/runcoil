@@ -12,6 +12,16 @@ import (
 
 var _ store.TaskStore = (*Store)(nil)
 
+// ListApps returns every App of the project with its Tasks, both sorted by name.
+func (s *Store) ListApps(ctx context.Context, projectID uuid.UUID) ([]domain.App, error) {
+	rows, err := s.queries.TaskListNames(ctx, s.db, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("list task names: %w", err)
+	}
+
+	return appsFromRows(rows), nil
+}
+
 // ListTasks returns at most params.Limit Tasks of the project, oldest first, each with its
 // schedule, its newest Run and its count of live workers.
 func (s *Store) ListTasks(ctx context.Context, params store.ListTasksParams) ([]domain.TaskSummary, error) {

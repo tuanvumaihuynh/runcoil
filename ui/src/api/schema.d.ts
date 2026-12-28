@@ -4,25 +4,26 @@
  */
 
 export interface paths {
+    "/projects/{projectId}/workers": components["pathItems"]["workers"];
     "/users": components["pathItems"]["users"];
-    "/projects/{projectId}/tasks": components["pathItems"]["tasks"];
     "/me": components["pathItems"]["me"];
+    "/version": components["pathItems"]["version"];
     "/projects": components["pathItems"]["projects"];
     "/projects/{projectId}/members": components["pathItems"]["members"];
-    "/version": components["pathItems"]["version"];
-    "/projects/{projectId}/api-keys": components["pathItems"]["apiKeys"];
-    "/projects/{projectId}/runs": components["pathItems"]["runs"];
     "/auth/login": components["pathItems"]["login"];
-    "/projects/{projectId}/workers": components["pathItems"]["workers"];
+    "/projects/{projectId}/api-keys": components["pathItems"]["apiKeys"];
+    "/projects/{projectId}/apps": components["pathItems"]["apps"];
+    "/projects/{projectId}/runs": components["pathItems"]["runs"];
     "/me/password": components["pathItems"]["mePassword"];
+    "/projects/{projectId}/tasks": components["pathItems"]["tasks"];
     "/auth/logout": components["pathItems"]["logout"];
-    "/projects/{projectId}/tasks/{taskId}": components["pathItems"]["task"];
     "/projects/{projectId}/api-keys/{apiKeyId}/revoke": components["pathItems"]["apiKeyRevoke"];
     "/projects/{projectId}/members/{userId}": components["pathItems"]["member"];
     "/projects/{projectId}/runs/{runId}": components["pathItems"]["run"];
     "/users/lookup": components["pathItems"]["usersLookup"];
-    "/projects/{projectId}/tasks/{taskId}/invoke": components["pathItems"]["taskInvoke"];
+    "/projects/{projectId}/tasks/{taskId}": components["pathItems"]["task"];
     "/users/{userId}": components["pathItems"]["user"];
+    "/projects/{projectId}/tasks/{taskId}/invoke": components["pathItems"]["taskInvoke"];
     "/users/{userId}/password": components["pathItems"]["userPassword"];
 }
 export type webhooks = Record<string, never>;
@@ -755,6 +756,24 @@ export interface components {
              */
             wakeAt?: string;
         };
+        /** @description Every App of a project, sorted by name. */
+        AppList: {
+            /**
+             * @description The Apps.
+             * @example [
+             *       {
+             *         "name": "shop",
+             *         "tasks": [
+             *           {
+             *             "id": "019a5b1e-7c2d-7000-8000-4b1d2c3e4f54",
+             *             "name": "nightly-report"
+             *           }
+             *         ]
+             *       }
+             *     ]
+             */
+            apps: components["schemas"]["App"][];
+        };
         /** @description A page of Tasks, oldest first. */
         TaskList: {
             /**
@@ -875,6 +894,38 @@ export interface components {
              * @example 019a5b1e-7c2d-7000-8000-4b1d2c3e4f50
              */
             runId: string;
+        };
+        /** @description A Task as its App lists it. */
+        AppTask: {
+            /**
+             * Format: uuid
+             * @description The Task's ID.
+             * @example 019a5b1e-7c2d-7000-8000-4b1d2c3e4f54
+             */
+            id: string;
+            /**
+             * @description The Task's name.
+             * @example nightly-report
+             */
+            name: string;
+        };
+        /** @description An App and the Tasks it declares. */
+        App: {
+            /**
+             * @description The App's name.
+             * @example shop
+             */
+            name: string;
+            /**
+             * @description The App's Tasks, sorted by name.
+             * @example [
+             *       {
+             *         "id": "019a5b1e-7c2d-7000-8000-4b1d2c3e4f54",
+             *         "name": "nightly-report"
+             *       }
+             *     ]
+             */
+            tasks: components["schemas"]["AppTask"][];
         };
         /** @description The schedule a Task declares, read in UTC. */
         TaskSchedule: {
@@ -1630,6 +1681,26 @@ export interface components {
             patch?: never;
             trace?: never;
         };
+        apps: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            /**
+             * List the Apps of a project
+             * @description Returns every App of the project with the ID and name of each of its Tasks, both sorted by name.
+             */
+            get: operations["listApps"];
+            put?: never;
+            post?: never;
+            delete?: never;
+            options?: never;
+            head?: never;
+            patch?: never;
+            trace?: never;
+        };
         tasks: {
             parameters: {
                 query?: never;
@@ -2306,6 +2377,35 @@ export interface operations {
             /** @description unauthenticated: no live session */
             401: components["responses"]["Unauthenticated"];
             /** @description not_found: the project does not exist, the caller is not a member, or the project has no such Run */
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listApps: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project's ID. */
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The project's Apps */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppList"];
+                };
+            };
+            /** @description invalid_request: projectId is not a UUID */
+            400: components["responses"]["InvalidRequest"];
+            /** @description unauthenticated: no live session */
+            401: components["responses"]["Unauthenticated"];
+            /** @description not_found: the project does not exist, or the caller is not a member */
             404: components["responses"]["NotFound"];
         };
     };

@@ -1,6 +1,6 @@
 -- name: DelayedPromoteDue :many
 -- Moves at most @batch_size Runs whose wait is over to run_queue, oldest first.
--- MATERIALIZED as in IdempotencyKeyDeleteExpired.
+-- MATERIALIZED: picks the batch once, or a bad plan could take more than @batch_size.
 WITH batch AS MATERIALIZED (
     SELECT run_id FROM run_delayed
     WHERE ready_at <= now()

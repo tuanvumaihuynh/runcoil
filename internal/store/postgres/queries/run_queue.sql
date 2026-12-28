@@ -1,6 +1,6 @@
 -- name: QueueExpireStartDeadlines :many
 -- Fails at most @batch_size queued Runs that did not start before their start deadline.
--- MATERIALIZED as in IdempotencyKeyDeleteExpired.
+-- MATERIALIZED: picks the batch once, or a bad plan could take more than @batch_size.
 WITH batch AS MATERIALIZED (
     SELECT run_id FROM run_queue
     WHERE start_deadline_at <= now()

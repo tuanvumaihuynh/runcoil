@@ -54,7 +54,7 @@ RETURNING run_id
 // was stored before the deadline, but which no processor has reached yet, takes it;
 // the others are stored as timed out. It races WaitResolveForEvents for the run_waits row;
 // the first to delete it wins, and the other no longer sees it.
-// MATERIALIZED as in IdempotencyKeyDeleteExpired.
+// MATERIALIZED: picks the batch once, or a bad plan could take more than @batch_size.
 func (q *Queries) WaitExpire(ctx context.Context, db DBTX, batchSize int32) ([]uuid.UUID, error) {
 	rows, err := db.Query(ctx, waitExpire, batchSize)
 	if err != nil {

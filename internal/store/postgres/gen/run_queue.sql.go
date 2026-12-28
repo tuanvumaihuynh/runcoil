@@ -73,7 +73,7 @@ RETURNING runs.id
 `
 
 // Fails at most @batch_size queued Runs that did not start before their start deadline.
-// MATERIALIZED as in IdempotencyKeyDeleteExpired.
+// MATERIALIZED: picks the batch once, or a bad plan could take more than @batch_size.
 func (q *Queries) QueueExpireStartDeadlines(ctx context.Context, db DBTX, batchSize int32) ([]uuid.UUID, error) {
 	rows, err := db.Query(ctx, queueExpireStartDeadlines, batchSize)
 	if err != nil {

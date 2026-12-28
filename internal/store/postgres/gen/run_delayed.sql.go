@@ -33,7 +33,7 @@ RETURNING run_id
 `
 
 // Moves at most @batch_size Runs whose wait is over to run_queue, oldest first.
-// MATERIALIZED as in IdempotencyKeyDeleteExpired.
+// MATERIALIZED: picks the batch once, or a bad plan could take more than @batch_size.
 func (q *Queries) DelayedPromoteDue(ctx context.Context, db DBTX, batchSize int32) ([]uuid.UUID, error) {
 	rows, err := db.Query(ctx, delayedPromoteDue, batchSize)
 	if err != nil {

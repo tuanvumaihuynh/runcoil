@@ -22,7 +22,7 @@ LIMIT 1;
 
 -- name: EventInboxTake :many
 -- At most @batch_size Events to process, oldest first. Another processor skips them.
--- MATERIALIZED as in IdempotencyKeyDeleteExpired.
+-- MATERIALIZED: picks the batch once, or a bad plan could take more than @batch_size.
 WITH batch AS MATERIALIZED (
     SELECT event_id FROM event_inbox
     ORDER BY event_id

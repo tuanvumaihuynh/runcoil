@@ -48,7 +48,7 @@ RETURNING run_id;
 -- was stored before the deadline, but which no processor has reached yet, takes it;
 -- the others are stored as timed out. It races WaitResolveForEvents for the run_waits row;
 -- the first to delete it wins, and the other no longer sees it.
--- MATERIALIZED as in IdempotencyKeyDeleteExpired.
+-- MATERIALIZED: picks the batch once, or a bad plan could take more than @batch_size.
 WITH batch AS MATERIALIZED (
     SELECT run_id FROM run_waits
     WHERE deadline_at <= now()

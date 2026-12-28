@@ -100,7 +100,7 @@ RETURNING event_id
 `
 
 // At most @batch_size Events to process, oldest first. Another processor skips them.
-// MATERIALIZED as in IdempotencyKeyDeleteExpired.
+// MATERIALIZED: picks the batch once, or a bad plan could take more than @batch_size.
 func (q *Queries) EventInboxTake(ctx context.Context, db DBTX, batchSize int32) ([]uuid.UUID, error) {
 	rows, err := db.Query(ctx, eventInboxTake, batchSize)
 	if err != nil {

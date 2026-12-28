@@ -150,7 +150,7 @@ type WorkerEndDeadParams struct {
 // Ends at most @batch_size sessions with no heartbeat for longer than @ttl. SKIP LOCKED: a
 // worker with a claim or a Listen in flight is taken on a later sweep. A session whose API
 // key was revoked stopped beating because its calls were refused.
-// MATERIALIZED as in IdempotencyKeyDeleteExpired.
+// MATERIALIZED: picks the batch once, or a bad plan could take more than @batch_size.
 func (q *Queries) WorkerEndDead(ctx context.Context, db DBTX, arg WorkerEndDeadParams) ([]uuid.UUID, error) {
 	rows, err := db.Query(ctx, workerEndDead, arg.Ttl, arg.BatchSize)
 	if err != nil {

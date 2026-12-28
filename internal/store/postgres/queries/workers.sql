@@ -61,6 +61,14 @@ RETURNING id;
 -- Ends at most @batch_size sessions with no heartbeat for longer than @ttl. SKIP LOCKED: a
 -- worker with a claim or a Listen in flight is taken on a later sweep. A session whose API
 -- key was revoked stopped beating because its calls were refused.
+-- MATERIALIZED: picks the batch once, or a bad plan could take more than @batch_size.
+WITH batch AS MATERIALIZED (
+    SELECT id FROM workers
+    WHERE ended_at IS NULL AND heartbeat_at < now() - @ttl::interval
+    ORDER BY heartbeat_at
+    LIMIT @batch_size::integer
+    FOR UPDATE SKIP LOCKED
+)
 UPDATE workers
 SET ended_at = now(),
     end_reason = CASE
@@ -69,13 +77,7 @@ SET ended_at = now(),
                    ELSE 'heartbeat_timeout'
                  END,
     stream_id = NULL
-WHERE id IN (
-    SELECT id FROM workers
-    WHERE ended_at IS NULL AND heartbeat_at < now() - @ttl::interval
-    ORDER BY heartbeat_at
-    LIMIT @batch_size::integer
-    FOR UPDATE SKIP LOCKED
-)
+WHERE id IN (SELECT id FROM batch)
 RETURNING id;
 
 -- name: WorkerListLive :many

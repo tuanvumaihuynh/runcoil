@@ -12,15 +12,15 @@ import (
 )
 
 const waitExpire = `-- name: WaitExpire :many
-WITH due AS (
+WITH batch AS MATERIALIZED (
+    SELECT run_id FROM run_waits
+    WHERE deadline_at <= now()
+    ORDER BY deadline_at
+    LIMIT $1::integer
+    FOR UPDATE SKIP LOCKED
+), due AS (
     DELETE FROM run_waits
-    WHERE run_id IN (
-        SELECT run_id FROM run_waits
-        WHERE deadline_at <= now()
-        ORDER BY deadline_at
-        LIMIT $1::integer
-        FOR UPDATE SKIP LOCKED
-    )
+    WHERE run_id IN (SELECT run_id FROM batch)
     RETURNING run_id, project_id, task_id, step_id, event_name, event_key, since, deadline_at, lost_count
 ), outcome AS (
     SELECT due.run_id, due.project_id, due.task_id, due.step_id, due.lost_count,
@@ -54,6 +54,7 @@ RETURNING run_id
 // was stored before the deadline, but which no processor has reached yet, takes it;
 // the others are stored as timed out. It races WaitResolveForEvents for the run_waits row;
 // the first to delete it wins, and the other no longer sees it.
+// MATERIALIZED: picks the batch once, or a bad plan could take more than @batch_size.
 func (q *Queries) WaitExpire(ctx context.Context, db DBTX, batchSize int32) ([]uuid.UUID, error) {
 	rows, err := db.Query(ctx, waitExpire, batchSize)
 	if err != nil {

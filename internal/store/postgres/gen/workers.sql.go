@@ -123,6 +123,13 @@ func (q *Queries) WorkerDeregister(ctx context.Context, db DBTX, id uuid.UUID) (
 }
 
 const workerEndDead = `-- name: WorkerEndDead :many
+WITH batch AS MATERIALIZED (
+    SELECT id FROM workers
+    WHERE ended_at IS NULL AND heartbeat_at < now() - $1::interval
+    ORDER BY heartbeat_at
+    LIMIT $2::integer
+    FOR UPDATE SKIP LOCKED
+)
 UPDATE workers
 SET ended_at = now(),
     end_reason = CASE
@@ -131,13 +138,7 @@ SET ended_at = now(),
                    ELSE 'heartbeat_timeout'
                  END,
     stream_id = NULL
-WHERE id IN (
-    SELECT id FROM workers
-    WHERE ended_at IS NULL AND heartbeat_at < now() - $1::interval
-    ORDER BY heartbeat_at
-    LIMIT $2::integer
-    FOR UPDATE SKIP LOCKED
-)
+WHERE id IN (SELECT id FROM batch)
 RETURNING id
 `
 
@@ -149,6 +150,7 @@ type WorkerEndDeadParams struct {
 // Ends at most @batch_size sessions with no heartbeat for longer than @ttl. SKIP LOCKED: a
 // worker with a claim or a Listen in flight is taken on a later sweep. A session whose API
 // key was revoked stopped beating because its calls were refused.
+// MATERIALIZED: picks the batch once, or a bad plan could take more than @batch_size.
 func (q *Queries) WorkerEndDead(ctx context.Context, db DBTX, arg WorkerEndDeadParams) ([]uuid.UUID, error) {
 	rows, err := db.Query(ctx, workerEndDead, arg.Ttl, arg.BatchSize)
 	if err != nil {

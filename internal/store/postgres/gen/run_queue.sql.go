@@ -53,15 +53,15 @@ func (q *Queries) QueueExpireRuns(ctx context.Context, db DBTX, runIds []uuid.UU
 }
 
 const queueExpireStartDeadlines = `-- name: QueueExpireStartDeadlines :many
-WITH expired AS (
+WITH batch AS MATERIALIZED (
+    SELECT run_id FROM run_queue
+    WHERE start_deadline_at <= now()
+    ORDER BY start_deadline_at
+    LIMIT $1::integer
+    FOR UPDATE SKIP LOCKED
+), expired AS (
     DELETE FROM run_queue
-    WHERE run_id IN (
-        SELECT run_id FROM run_queue
-        WHERE start_deadline_at <= now()
-        ORDER BY start_deadline_at
-        LIMIT $1::integer
-        FOR UPDATE SKIP LOCKED
-    )
+    WHERE run_id IN (SELECT run_id FROM batch)
     RETURNING run_id
 )
 UPDATE runs
@@ -73,6 +73,7 @@ RETURNING runs.id
 `
 
 // Fails at most @batch_size queued Runs that did not start before their start deadline.
+// MATERIALIZED: picks the batch once, or a bad plan could take more than @batch_size.
 func (q *Queries) QueueExpireStartDeadlines(ctx context.Context, db DBTX, batchSize int32) ([]uuid.UUID, error) {
 	rows, err := db.Query(ctx, queueExpireStartDeadlines, batchSize)
 	if err != nil {

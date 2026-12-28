@@ -88,17 +88,19 @@ func (q *Queries) EventInboxAdd(ctx context.Context, db DBTX, arg EventInboxAddP
 }
 
 const eventInboxTake = `-- name: EventInboxTake :many
-DELETE FROM event_inbox
-WHERE event_id IN (
+WITH batch AS MATERIALIZED (
     SELECT event_id FROM event_inbox
     ORDER BY event_id
     LIMIT $1::integer
     FOR UPDATE SKIP LOCKED
 )
+DELETE FROM event_inbox
+WHERE event_id IN (SELECT event_id FROM batch)
 RETURNING event_id
 `
 
 // At most @batch_size Events to process, oldest first. Another processor skips them.
+// MATERIALIZED: picks the batch once, or a bad plan could take more than @batch_size.
 func (q *Queries) EventInboxTake(ctx context.Context, db DBTX, batchSize int32) ([]uuid.UUID, error) {
 	rows, err := db.Query(ctx, eventInboxTake, batchSize)
 	if err != nil {

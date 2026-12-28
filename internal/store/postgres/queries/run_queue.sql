@@ -1,14 +1,15 @@
 -- name: QueueExpireStartDeadlines :many
 -- Fails at most @batch_size queued Runs that did not start before their start deadline.
-WITH expired AS (
+-- MATERIALIZED: picks the batch once, or a bad plan could take more than @batch_size.
+WITH batch AS MATERIALIZED (
+    SELECT run_id FROM run_queue
+    WHERE start_deadline_at <= now()
+    ORDER BY start_deadline_at
+    LIMIT @batch_size::integer
+    FOR UPDATE SKIP LOCKED
+), expired AS (
     DELETE FROM run_queue
-    WHERE run_id IN (
-        SELECT run_id FROM run_queue
-        WHERE start_deadline_at <= now()
-        ORDER BY start_deadline_at
-        LIMIT @batch_size::integer
-        FOR UPDATE SKIP LOCKED
-    )
+    WHERE run_id IN (SELECT run_id FROM batch)
     RETURNING run_id
 )
 UPDATE runs

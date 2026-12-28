@@ -81,7 +81,7 @@ type Worker struct {
 
 	// streamCancel ends the open Listen stream, and sessionEnded tells the listen loop that
 	// it ended because the session did.
-	streamCancel context.CancelFunc
+	streamCancel context.CancelCauseFunc
 	sessionEnded atomic.Bool
 
 	listenStop context.CancelFunc

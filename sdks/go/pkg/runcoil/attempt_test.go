@@ -1,9 +1,11 @@
 package runcoil
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -291,4 +293,109 @@ func TestARefusedStepReportFailsTheRun(t *testing.T) {
 
 	_, _, _, steps := f.snapshot()
 	assert.Len(t, steps, 1, "a refused Step report is not sent again")
+}
+
+// requireRelisten checks that the worker opens Listen again and reports only run-2 there,
+// though the first stream stays open and healthy.
+func requireRelisten(t *testing.T, f *fakeServer) {
+	t.Helper()
+
+	require.Eventually(t, func() bool {
+		_, listens, _, _ := f.snapshot()
+		return len(listens) == 2
+	}, 5*time.Second, 5*time.Millisecond, "the worker did not open Listen again")
+
+	_, listens, _, _ := f.snapshot()
+	require.Len(t, listens[1].GetRunning(), 1)
+	assert.Equal(t, "run-2", listens[1].GetRunning()[0].GetRunId())
+}
+
+func TestAGivenUpStepReportGivesTheRunBack(t *testing.T) {
+	tests := map[string]struct {
+		resp *runcoilv1.CompleteStepResponse
+		err  error
+	}{
+		"failed":           {err: connect.NewError(connect.CodePermissionDenied, "no")},
+		"without a record": {resp: &runcoilv1.CompleteStepResponse{}},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			f, url := newFakeServer(t)
+			st := newFakeStream()
+			f.streams <- st
+
+			f.set(func(f *fakeServer) {
+				f.stepAnswer = func(*runcoilv1.CompleteStepRequest) (*runcoilv1.CompleteStepResponse, error) {
+					return tc.resp, tc.err
+				}
+			})
+
+			var logs bytes.Buffer
+			release := make(chan struct{})
+			otherStarted := make(chan struct{})
+			w := startWorker(t, url, map[string]Handler{
+				"order": HandlerFunc(func(ctx context.Context, _ orderInput) (orderOutput, error) {
+					_, err := step.Do(ctx, "charge", func(context.Context) (int, error) { return 1, nil })
+					return orderOutput{}, err
+				}),
+				"other": HandlerFunc(func(context.Context, orderInput) (orderOutput, error) {
+					close(otherStarted)
+					<-release
+
+					return orderOutput{}, nil
+				}),
+			}, Logger(slog.New(slog.NewTextHandler(&logs, nil))))
+
+			st.send <- assignMsg("run-2", 1, "other", `{}`)
+			<-otherStarted
+			st.send <- assignMsg("run-1", 1, "order", `{}`)
+
+			requireRelisten(t, f)
+			close(release)
+			assert.Equal(t, "run-2", f.waitRun(t).GetLease().GetRunId())
+
+			require.NoError(t, w.Shutdown(t.Context()))
+			assert.NotContains(t, logs.String(), "server connection lost")
+		})
+	}
+}
+
+func TestAGivenUpRunResultGivesTheRunBack(t *testing.T) {
+	f, url := newFakeServer(t)
+	st := newFakeStream()
+	f.streams <- st
+
+	f.set(func(f *fakeServer) {
+		f.runRefuse = func(req *runcoilv1.CompleteRunRequest) error {
+			if req.GetLease().GetRunId() == "run-1" {
+				return connect.NewError(connect.CodePermissionDenied, "no")
+			}
+
+			return nil
+		}
+	})
+
+	var logs bytes.Buffer
+	release := make(chan struct{})
+	otherStarted := make(chan struct{})
+	w := startWorker(t, url, map[string]Handler{
+		"order": HandlerFunc(func(context.Context, orderInput) (orderOutput, error) { return orderOutput{}, nil }),
+		"other": HandlerFunc(func(context.Context, orderInput) (orderOutput, error) {
+			close(otherStarted)
+			<-release
+
+			return orderOutput{}, nil
+		}),
+	}, Logger(slog.New(slog.NewTextHandler(&logs, nil))))
+
+	st.send <- assignMsg("run-2", 1, "other", `{}`)
+	<-otherStarted
+	st.send <- assignMsg("run-1", 1, "order", `{}`)
+
+	requireRelisten(t, f)
+	close(release)
+	assert.Equal(t, "run-2", f.waitRun(t).GetLease().GetRunId())
+
+	require.NoError(t, w.Shutdown(t.Context()))
+	assert.NotContains(t, logs.String(), "server connection lost")
 }

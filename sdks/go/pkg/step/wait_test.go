@@ -24,14 +24,14 @@ func TestOutsideARun(t *testing.T) {
 	assert.Error(t, err)
 }
 
-func TestSuspendSendsAndUnwinds(t *testing.T) {
+func TestSuspendSendsAndAborts(t *testing.T) {
 	f, ctx := newFakeRun(nil)
 	var got []runstate.Suspension
 	f.st.Suspend = func(_ context.Context, s runstate.Suspension) { got = append(got, s) }
 
-	assert.True(t, unwound(func() { _ = Sleep(ctx, "pause", time.Minute) }))
+	assert.True(t, aborted(func() { _ = Sleep(ctx, "pause", time.Minute) }))
 	since := time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)
-	assert.True(t, unwound(func() {
+	assert.True(t, aborted(func() {
 		_, _ = WaitForEvent[int](ctx, "settled", Match{Event: "paid", Key: "1", Since: since}, time.Hour)
 	}))
 
@@ -47,7 +47,7 @@ func TestARecordOfAnotherKindRunsTheStep(t *testing.T) {
 	suspended := false
 	f.Suspend = func(context.Context, runstate.Suspension) { suspended = true }
 
-	assert.True(t, unwound(func() { _ = Sleep(ctx, "pause", time.Minute) }))
+	assert.True(t, aborted(func() { _ = Sleep(ctx, "pause", time.Minute) }))
 	assert.True(t, suspended, "the code changed from a Do to a sleep")
 }
 

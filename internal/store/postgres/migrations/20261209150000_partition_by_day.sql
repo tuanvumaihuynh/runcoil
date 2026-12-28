@@ -65,12 +65,16 @@ CREATE INDEX events_project_id_name_key_created_at_idx ON events (project_id, na
 
 -- The previous migration bounds each table below the cutover and validates it, so the
 -- attach needs no scan while this transaction holds the tables. The days are counted in
--- UTC on timestamps without a time zone, whatever the session's TimeZone.
+-- UTC on timestamps without a time zone, whatever the session's TimeZone. After a rollback
+-- of this migration alone there is no bound: the cutover is made here, and the attach scans.
 -- +goose StatementBegin
 DO $$
 DECLARE
-    cutover uuid := (SELECT (regexp_match(pg_get_constraintdef(oid), '([0-9a-f-]{36})'))[1]::uuid
-                     FROM pg_constraint WHERE conname = 'runs_bound_check');
+    cutover uuid := COALESCE(
+        (SELECT (regexp_match(pg_get_constraintdef(oid), '([0-9a-f-]{36})'))[1]::uuid
+         FROM pg_constraint WHERE conrelid = 'runs_legacy'::regclass AND conname = 'runs_bound_check'),
+        (lpad(to_hex((extract(epoch FROM date_trunc('day', now() AT TIME ZONE 'UTC') + interval '2 days') * 1000)::bigint), 12, '0')
+         || repeat('0', 20))::uuid);
     first   timestamp := to_timestamp(('x' || substr(replace(cutover::text, '-', ''), 1, 12))::bit(48)::bigint / 1000.0)
                          AT TIME ZONE 'UTC';
     t       record;
@@ -81,7 +85,7 @@ BEGIN
     FOR t IN SELECT * FROM (VALUES ('runs'), ('steps'), ('events')) AS v (name) LOOP
         EXECUTE format('ALTER TABLE %I ATTACH PARTITION %I FOR VALUES FROM (MINVALUE) TO (%L)',
                        t.name, t.name || '_legacy', cutover);
-        EXECUTE format('ALTER TABLE %I DROP CONSTRAINT %I', t.name || '_legacy', t.name || '_bound_check');
+        EXECUTE format('ALTER TABLE %I DROP CONSTRAINT IF EXISTS %I', t.name || '_legacy', t.name || '_bound_check');
 
         FOR i IN 0..2 LOOP
             day := first + i * interval '1 day';
@@ -96,6 +100,25 @@ $$;
 -- +goose StatementEnd
 
 -- +goose Down
+-- Writers wait from here on, so the copies miss no row.
+LOCK TABLE runs, steps, events IN ACCESS EXCLUSIVE MODE;
+
+-- A retention pass cut short leaves expired partitions detached and not dropped. Their
+-- names would stop a later Up.
+-- +goose StatementBegin
+DO $$
+DECLARE
+    t record;
+BEGIN
+    FOR t IN SELECT relname FROM pg_class
+             WHERE relnamespace = current_schema()::regnamespace AND relkind = 'r' AND NOT relispartition
+               AND relname ~ '^(runs|steps|events)_(p[0-9]{8}|legacy)$' LOOP
+        EXECUTE format('DROP TABLE %I', t.relname);
+    END LOOP;
+END
+$$;
+-- +goose StatementEnd
+
 CREATE TABLE runs_plain (LIKE runs INCLUDING DEFAULTS INCLUDING CONSTRAINTS);
 INSERT INTO runs_plain SELECT * FROM runs;
 DROP TABLE runs;

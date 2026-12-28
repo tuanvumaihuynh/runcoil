@@ -14,7 +14,7 @@ RUN GOWORK=off \
     -o main ./cmd/runcoil-migrate
 
 
-FROM alpine:3.24 AS prod
+FROM alpine:3.25 AS prod
 
 WORKDIR /app
 

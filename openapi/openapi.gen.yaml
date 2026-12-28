@@ -809,7 +809,7 @@ components:
       properties:
         code:
           type: string
-          description: What went wrong, such as error, panic, step_failed, attempt_lost or start_deadline.
+          description: What went wrong, such as error, panic, step_failed, attempt_lost, start_deadline or task_archived.
           example: step_failed
           x-order: 1
         message:
@@ -1090,6 +1090,18 @@ components:
           description: When a worker last declared the Task.
           example: "2026-11-16T08:00:00Z"
           x-order: 10
+        archivedAt:
+          type: string
+          format: date-time
+          description: When the Task was archived, because no worker declares it any more. Absent while it is not archived.
+          example: "2026-12-28T08:00:00Z"
+          x-order: 11
+        waitingRunCount:
+          type: integer
+          format: int64
+          description: How many of the Task's Runs wait for a worker.
+          example: 3
+          x-order: 12
       required:
         - id
         - app
@@ -1097,6 +1109,7 @@ components:
         - workers
         - createdAt
         - lastRegisteredAt
+        - waitingRunCount
     InvokeTaskRequest:
       type: object
       description: A Run to create.
@@ -1281,6 +1294,12 @@ components:
           description: When a worker last declared the Task.
           example: "2026-11-16T08:00:00Z"
           x-order: 7
+        archivedAt:
+          type: string
+          format: date-time
+          description: When the Task was archived, because no worker declares it any more. Absent while it is not archived.
+          example: "2026-12-28T08:00:00Z"
+          x-order: 8
       required:
         - id
         - app
@@ -1701,7 +1720,7 @@ components:
             code: payload_too_large
             message: request body is too large
     Conflict:
-      description: "already_exists or last_server_admin: the request clashes with what exists."
+      description: "already_exists, last_server_admin or task_archived: the request clashes with what exists."
       content:
         application/json:
           schema:
@@ -2280,7 +2299,7 @@ components:
       get:
         operationId: listApps
         summary: List the Apps of a project
-        description: Returns every App of the project with the ID and name of each of its Tasks, both sorted by name.
+        description: Returns every App of the project with the ID and name of each of its Tasks, both sorted by name. Archived Tasks are left out, and so is an App with no others.
         tags:
           - Tasks
         x-runcoil-permission: tasks:read
@@ -2313,7 +2332,7 @@ components:
       get:
         operationId: listTasks
         summary: List the Tasks of a project
-        description: Returns a page of the project's Tasks, oldest first, each with its schedule, its last Run and how many live workers serve it.
+        description: Returns a page of the project's Tasks that are not archived, or of the archived ones, oldest first, each with its schedule, its last Run and how many live workers serve it.
         tags:
           - Tasks
         x-runcoil-permission: tasks:read
@@ -2326,6 +2345,14 @@ components:
               type: string
               format: uuid
               example: 019a5b1e-7c2d-7000-8000-4b1d2c3e4f51
+          - name: archived
+            in: query
+            description: List the archived Tasks instead of the others.
+            required: false
+            schema:
+              type: boolean
+              default: false
+              example: true
           - name: pageSize
             in: query
             description: The most Tasks to return.
@@ -2454,6 +2481,9 @@ components:
           "404":
             $ref: "#/components/responses/NotFound"
             description: "not_found: the project does not exist, or the caller is not a member; task_not_found: the project has no such Task"
+          "409":
+            $ref: "#/components/responses/Conflict"
+            description: "task_archived: no worker declares the Task any more"
           "413":
             $ref: "#/components/responses/PayloadTooLarge"
             description: "payload_too_large: the body is larger than 1 MiB"

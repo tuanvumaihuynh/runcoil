@@ -38,3 +38,26 @@ SET status = 'failed', error_code = 'start_deadline',
 FROM expired
 WHERE runs.id = expired.run_id
 RETURNING runs.id;
+
+-- name: QueueFailArchived :execrows
+-- Fails at most @batch_size queued Runs of archived Tasks that were created longer than
+-- @max_age ago, so they no longer keep their partition.
+-- MATERIALIZED: picks the batch once, or a bad plan could take more than @batch_size.
+WITH batch AS MATERIALIZED (
+    SELECT q.run_id
+    FROM tasks t
+    JOIN run_queue q ON q.task_id = t.id
+    JOIN runs r ON r.id = q.run_id
+    WHERE t.archived_at IS NOT NULL AND r.created_at < now() - @max_age::interval
+    LIMIT @batch_size::integer
+    FOR UPDATE OF q SKIP LOCKED
+), failed AS (
+    DELETE FROM run_queue
+    WHERE run_id IN (SELECT run_id FROM batch)
+    RETURNING run_id
+)
+UPDATE runs
+SET status = 'failed', error_code = 'task_archived',
+    error_message = 'no worker declares the Task of the run any more', ended_at = now()
+FROM failed
+WHERE runs.id = failed.run_id;

@@ -96,11 +96,12 @@ JOIN tasks t ON t.id = c.task_id;
 -- @name, in the project, with @input. With no @delay it is queued at once; with one it
 -- waits in run_delayed. config keeps the Task's retry policy and timeout, and the queue
 -- row its start deadline, counted from when the Run is ready. No row: the project has no
--- such Task.
+-- such Task, or it is archived.
 WITH t AS (
     SELECT id, project_id, retry_policy, timeout, start_deadline
     FROM tasks
     WHERE project_id = @project_id::uuid
+      AND archived_at IS NULL
       AND CASE WHEN sqlc.narg(task_id)::uuid IS NULL
                THEN app = @app::text AND name = @name::text
                ELSE id = sqlc.narg(task_id)::uuid

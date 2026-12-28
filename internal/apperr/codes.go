@@ -10,6 +10,7 @@ const (
 	CodeIncompatibleProtocol Code = "incompatible_protocol"
 	CodeInvalidRegistration  Code = "invalid_registration"
 	CodeTaskNotFound         Code = "task_not_found"
+	CodeTaskArchived         Code = "task_archived"
 	CodeRunNotFound          Code = "run_not_found"
 	CodeIdempotencyConflict  Code = "idempotency_conflict"
 	CodeInputTooLarge        Code = "input_too_large"
@@ -34,6 +35,7 @@ var Codes = []Code{
 	CodeIncompatibleProtocol,
 	CodeInvalidRegistration,
 	CodeTaskNotFound,
+	CodeTaskArchived,
 	CodeRunNotFound,
 	CodeIdempotencyConflict,
 	CodeInputTooLarge,

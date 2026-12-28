@@ -443,7 +443,7 @@ type ErrorResponse struct {
 
 // Failure Why a Run or a Step failed.
 type Failure struct {
-	// Code What went wrong, such as error, panic, step_failed, attempt_lost or start_deadline.
+	// Code What went wrong, such as error, panic, step_failed, attempt_lost, start_deadline or task_archived.
 	Code string `json:"code"`
 
 	// Message The error message.
@@ -790,6 +790,12 @@ type Task struct {
 
 	// LastRegisteredAt When a worker last declared the Task.
 	LastRegisteredAt time.Time `json:"lastRegisteredAt"`
+
+	// ArchivedAt When the Task was archived, because no worker declares it any more. Absent while it is not archived.
+	ArchivedAt *time.Time `json:"archivedAt,omitempty"`
+
+	// WaitingRunCount How many of the Task's Runs wait for a worker.
+	WaitingRunCount int64 `json:"waitingRunCount"`
 }
 
 // TaskLastRun The newest Run of a Task.
@@ -853,6 +859,9 @@ type TaskSummary struct {
 
 	// LastRegisteredAt When a worker last declared the Task.
 	LastRegisteredAt time.Time `json:"lastRegisteredAt"`
+
+	// ArchivedAt When the Task was archived, because no worker declares it any more. Absent while it is not archived.
+	ArchivedAt *time.Time `json:"archivedAt,omitempty"`
 }
 
 // TaskWorker A live worker that serves a Task.
@@ -1034,6 +1043,9 @@ type ListRunsParamsStatus string
 
 // ListTasksParams defines parameters for ListTasks.
 type ListTasksParams struct {
+	// Archived List the archived Tasks instead of the others.
+	Archived *bool `form:"archived,omitempty" json:"archived,omitempty"`
+
 	// PageSize The most Tasks to return.
 	PageSize *int32 `form:"pageSize,omitempty" json:"pageSize,omitempty"`
 
@@ -1647,6 +1659,19 @@ func (siw *ServerInterfaceWrapper) ListTasks(w http.ResponseWriter, r *http.Requ
 
 	// Parameter object where we will unmarshal all parameters from the context
 	var params ListTasksParams
+
+	// ------------- Optional query parameter "archived" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "archived", r.URL.Query(), &params.Archived, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "archived"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "archived", Err: err})
+		}
+		return
+	}
 
 	// ------------- Optional query parameter "pageSize" -------------
 
@@ -3522,6 +3547,20 @@ func (response InvokeTask404JSONResponse) VisitInvokeTaskResponse(w http.Respons
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InvokeTask409JSONResponse struct{ ConflictJSONResponse }
+
+func (response InvokeTask409JSONResponse) VisitInvokeTaskResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
 	_, err := buf.WriteTo(w)
 	return err
 }

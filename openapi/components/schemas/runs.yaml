@@ -41,7 +41,7 @@ Failure:
   properties:
     code:
       type: string
-      description: What went wrong, such as error, panic, step_failed, attempt_lost or start_deadline.
+      description: What went wrong, such as error, panic, step_failed, attempt_lost, start_deadline or task_archived.
       example: step_failed
       x-order: 1
     message:

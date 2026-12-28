@@ -15,9 +15,11 @@ type TaskService interface {
 	GetTask(ctx context.Context, params GetTaskParams) (domain.TaskDetail, error)
 }
 
-// ListTasksParams asks for one page of a project's Tasks, oldest first.
+// ListTasksParams asks for one page of a project's Tasks, oldest first: the archived
+// ones, or the others.
 type ListTasksParams struct {
 	ProjectID uuid.UUID
+	Archived  bool
 	Paging    paging.Params
 }
 

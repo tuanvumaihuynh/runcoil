@@ -27,6 +27,7 @@ var (
 // The outcomes the task store reports.
 var (
 	ErrTaskNotFound = errors.New("task not found")
+	ErrTaskArchived = errors.New("task is archived")
 )
 
 // The outcomes the run store reports.

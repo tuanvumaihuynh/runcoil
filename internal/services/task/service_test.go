@@ -17,6 +17,8 @@ import (
 )
 
 type fakeTaskStore struct {
+	store.TaskStore
+
 	apps  []domain.App
 	tasks []domain.TaskSummary
 	task  domain.TaskDetail
@@ -68,10 +70,11 @@ func TestListTasks(t *testing.T) {
 	assert.Equal(t, tasks[:2], page.Items)
 	assert.Equal(t, store.ListTasksParams{ProjectID: projectID, Limit: 3}, taskStore.listed)
 
-	_, err = New(taskStore).ListTasks(context.Background(), services.ListTasksParams{ProjectID: projectID, Paging: paging.Params{PageSize: 2, PageToken: page.NextPageToken}})
+	_, err = New(taskStore).ListTasks(context.Background(), services.ListTasksParams{ProjectID: projectID, Archived: true, Paging: paging.Params{PageSize: 2, PageToken: page.NextPageToken}})
 	require.NoError(t, err)
 
 	assert.Equal(t, &tasks[1].ID, taskStore.listed.AfterID)
+	assert.True(t, taskStore.listed.Archived)
 }
 
 func TestListTasksRefused(t *testing.T) {

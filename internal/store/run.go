@@ -25,6 +25,9 @@ type RunStore interface {
 	ListRuns(ctx context.Context, params ListRunsParams) ([]domain.RunSummary, error)
 	GetRunDetail(ctx context.Context, projectID, runID uuid.UUID) (domain.RunDetail, error)
 	InvokeTask(ctx context.Context, params InvokeTaskParams) (uuid.UUID, error)
+	// FailArchivedRuns fails at most batchSize queued Runs of archived Tasks created longer
+	// than maxAge ago, and returns how many.
+	FailArchivedRuns(ctx context.Context, maxAge time.Duration, batchSize int) (int, error)
 	// DeleteExpiredIdempotencyKeys deletes at most batchSize idempotency keys past their
 	// expiry, and returns how many.
 	DeleteExpiredIdempotencyKeys(ctx context.Context, batchSize int) (int, error)

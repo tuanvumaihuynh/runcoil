@@ -27,10 +27,11 @@ type fakeTaskService struct {
 	task  domain.TaskDetail
 	err   error
 
-	listedProject uuid.UUID
-	listedPaging  paging.Params
-	gotProject    uuid.UUID
-	gotTask       uuid.UUID
+	listedProject  uuid.UUID
+	listedArchived bool
+	listedPaging   paging.Params
+	gotProject     uuid.UUID
+	gotTask        uuid.UUID
 }
 
 func (f *fakeTaskService) ListApps(_ context.Context, projectID uuid.UUID) ([]domain.App, error) {
@@ -41,6 +42,7 @@ func (f *fakeTaskService) ListApps(_ context.Context, projectID uuid.UUID) ([]do
 func (f *fakeTaskService) ListTasks(_ context.Context, params services.ListTasksParams) (paging.List[domain.TaskSummary], error) {
 	f.listedProject = params.ProjectID
 	f.listedPaging = params.Paging
+	f.listedArchived = params.Archived
 	return paging.List[domain.TaskSummary]{Items: f.tasks}, f.err
 }
 
@@ -110,6 +112,12 @@ func TestListTasks(t *testing.T) {
 	assert.Equal(t, domain.PermissionTasksRead, accountService.authorizedPermission)
 	assert.Equal(t, testProjectID, taskService.listedProject)
 	assert.Equal(t, paging.Params{PageSize: 2}, taskService.listedPaging)
+	assert.False(t, taskService.listedArchived)
+
+	rec = do(t, h, call{method: http.MethodGet, path: tasksPath + "?archived=true", token: testToken})
+
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.True(t, taskService.listedArchived)
 }
 
 func TestGetTask(t *testing.T) {
@@ -123,11 +131,13 @@ func TestGetTask(t *testing.T) {
 			Schedule:         &domain.TaskSchedule{Cron: "*/20 * * * * *", Overlap: domain.OverlapAllow, NextTickAt: testTime, PausedAt: &pausedAt},
 			LiveWorkerCount:  1,
 			LastRegisteredAt: testTime,
+			ArchivedAt:       &testTime,
 		},
-		Retry:         &domain.RetryPolicy{MaxAttempts: 3},
-		StartDeadline: &deadline,
-		Workers:       []domain.TaskWorker{{ID: testRunID, Slots: 4, ConnectedAt: testTime, HeartbeatAt: testTime}},
-		CreatedAt:     testTime,
+		Retry:           &domain.RetryPolicy{MaxAttempts: 3},
+		StartDeadline:   &deadline,
+		Workers:         []domain.TaskWorker{{ID: testRunID, Slots: 4, ConnectedAt: testTime, HeartbeatAt: testTime}},
+		CreatedAt:       testTime,
+		WaitingRunCount: 3,
 	}}
 	h := newTestServer(t, Config{Port: 8080}, testServices{task: taskService})
 
@@ -138,7 +148,8 @@ func TestGetTask(t *testing.T) {
 		"retry":{"maxAttempts":3},"startDeadline":"5m0s",
 		"schedule":{"cron":"*/20 * * * * *","overlap":"allow","nextTickAt":"2026-11-14T08:00:00Z","pausedAt":"2026-11-14T08:00:00Z"},
 		"workers":[{"id":"019a5b1e-7c2d-7000-8000-4b1d2c3e4f55","slots":4,"connectedAt":"2026-11-14T08:00:00Z","heartbeatAt":"2026-11-14T08:00:00Z"}],
-		"createdAt":"2026-11-14T08:00:00Z","lastRegisteredAt":"2026-11-14T08:00:00Z"}`, rec.Body.String())
+		"createdAt":"2026-11-14T08:00:00Z","lastRegisteredAt":"2026-11-14T08:00:00Z",
+		"archivedAt":"2026-11-14T08:00:00Z","waitingRunCount":3}`, rec.Body.String())
 	assert.Equal(t, testProjectID, taskService.gotProject)
 	assert.Equal(t, testTaskID, taskService.gotTask)
 }

@@ -234,6 +234,7 @@ func TestInvokeTaskRefused(t *testing.T) {
 		{name: "empty idempotency key", body: `{"idempotencyKey":""}`, wantCode: http.StatusBadRequest, want: "invalid_request"},
 		{name: "unknown field", body: `{"idempotencyKey":"k","delay":"1s"}`, wantCode: http.StatusBadRequest, want: "invalid_request"},
 		{name: "unknown task", body: `{"idempotencyKey":"k"}`, err: apperr.NotFound(apperr.CodeTaskNotFound, "task not found"), wantCode: http.StatusNotFound, want: "task_not_found"},
+		{name: "archived task", body: `{"idempotencyKey":"k"}`, err: apperr.FailedPrecondition(apperr.CodeTaskArchived, "task is archived"), wantCode: http.StatusConflict, want: "task_archived"},
 	}
 
 	for _, tt := range tests {

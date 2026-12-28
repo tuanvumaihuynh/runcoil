@@ -19,6 +19,7 @@ WITH t AS (
     SELECT id, project_id, retry_policy, timeout, start_deadline
     FROM tasks
     WHERE project_id = $1::uuid
+      AND archived_at IS NULL
       AND CASE WHEN $2::uuid IS NULL
                THEN app = $3::text AND name = $4::text
                ELSE id = $2::uuid
@@ -60,7 +61,7 @@ type RunCreateInvokedParams struct {
 // @name, in the project, with @input. With no @delay it is queued at once; with one it
 // waits in run_delayed. config keeps the Task's retry policy and timeout, and the queue
 // row its start deadline, counted from when the Run is ready. No row: the project has no
-// such Task.
+// such Task, or it is archived.
 func (q *Queries) RunCreateInvoked(ctx context.Context, db DBTX, arg RunCreateInvokedParams) (uuid.UUID, error) {
 	row := db.QueryRow(ctx, runCreateInvoked,
 		arg.ProjectID,

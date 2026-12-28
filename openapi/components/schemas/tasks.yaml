@@ -170,6 +170,12 @@ TaskSummary:
       description: When a worker last declared the Task.
       example: "2026-11-16T08:00:00Z"
       x-order: 7
+    archivedAt:
+      type: string
+      format: date-time
+      description: When the Task was archived, because no worker declares it any more. Absent while it is not archived.
+      example: "2026-12-28T08:00:00Z"
+      x-order: 8
   required:
     - id
     - app
@@ -310,6 +316,18 @@ Task:
       description: When a worker last declared the Task.
       example: "2026-11-16T08:00:00Z"
       x-order: 10
+    archivedAt:
+      type: string
+      format: date-time
+      description: When the Task was archived, because no worker declares it any more. Absent while it is not archived.
+      example: "2026-12-28T08:00:00Z"
+      x-order: 11
+    waitingRunCount:
+      type: integer
+      format: int64
+      description: How many of the Task's Runs wait for a worker.
+      example: 3
+      x-order: 12
   required:
     - id
     - app
@@ -317,6 +335,7 @@ Task:
     - workers
     - createdAt
     - lastRegisteredAt
+    - waitingRunCount
 
 InvokeTaskRequest:
   type: object

@@ -307,6 +307,20 @@ func (s *Store) ExpireStartDeadlines(ctx context.Context, batchSize int) (int, e
 	return len(ids), nil
 }
 
+// FailArchivedRuns fails at most batchSize queued Runs of archived Tasks created longer than
+// maxAge ago, and returns how many it failed.
+func (s *Store) FailArchivedRuns(ctx context.Context, maxAge time.Duration, batchSize int) (int, error) {
+	n, err := s.queries.QueueFailArchived(ctx, s.db, gen.QueueFailArchivedParams{
+		MaxAge:    interval(&maxAge),
+		BatchSize: int32(batchSize), //nolint:gosec // A small batch size.
+	})
+	if err != nil {
+		return 0, fmt.Errorf("fail runs of archived tasks: %w", err)
+	}
+
+	return int(n), nil
+}
+
 // FireDueSchedules fires at most batchSize schedules whose tick has come, in one
 // transaction: each makes a queued Run, unless it skips overlaps and its last Run has not
 // ended, and moves to its first tick after the database clock. So a schedule that missed
@@ -537,7 +551,7 @@ const idempotencyScopeInvoke = "invoke"
 // InvokeTask creates a Run of a Task in one transaction with the claim of its idempotency
 // key, so a Run is never made without its key or a key kept without its Run. A key another
 // call already holds returns that call's Run. It returns domain.ErrTaskNotFound when the
-// project has no such Task.
+// project has no such Task, and domain.ErrTaskArchived when it is archived.
 func (s *Store) InvokeTask(ctx context.Context, params store.InvokeTaskParams) (uuid.UUID, error) {
 	var runID uuid.UUID
 	err := s.db.WithTx(ctx, func(tx DB) error {
@@ -569,7 +583,7 @@ func (s *Store) InvokeTask(ctx context.Context, params store.InvokeTaskParams) (
 			Delay:     interval(params.Delay),
 		})
 		if isNoRowsError(err) {
-			return domain.ErrTaskNotFound
+			return s.taskRefusal(ctx, tx, params)
 		}
 
 		if err != nil {
@@ -585,10 +599,37 @@ func (s *Store) InvokeTask(ctx context.Context, params store.InvokeTaskParams) (
 			return uuid.Nil(), domain.ErrTaskNotFound
 		}
 
+		if errors.Is(err, domain.ErrTaskArchived) {
+			return uuid.Nil(), domain.ErrTaskArchived
+		}
+
 		return uuid.Nil(), fmt.Errorf("invoke task in transaction: %w", err)
 	}
 
 	return runID, nil
+}
+
+// taskRefusal returns why no Run of the Task could be made.
+func (s *Store) taskRefusal(ctx context.Context, tx DB, params store.InvokeTaskParams) error {
+	archived, err := s.queries.TaskIsArchived(ctx, tx, gen.TaskIsArchivedParams{
+		ProjectID: params.ProjectID,
+		TaskID:    params.TaskID,
+		App:       params.App,
+		Name:      params.Task,
+	})
+	if isNoRowsError(err) {
+		return domain.ErrTaskNotFound
+	}
+
+	if err != nil {
+		return fmt.Errorf("get archived task: %w", err)
+	}
+
+	if !archived {
+		return domain.ErrTaskNotFound
+	}
+
+	return domain.ErrTaskArchived
 }
 
 type idempotencyClaim struct {

@@ -89,6 +89,7 @@ func TestInvokeTaskRefused(t *testing.T) {
 		{name: "input that is not JSON", input: `{"orderId":`, wantCode: apperr.CodeInvalidRequest},
 		{name: "input over the limit", input: `"` + strings.Repeat("a", domain.MaxInputBytes) + `"`, wantCode: apperr.CodeInputTooLarge},
 		{name: "an unknown task", storeErr: domain.ErrTaskNotFound, wantCode: apperr.CodeTaskNotFound},
+		{name: "an archived task", storeErr: domain.ErrTaskArchived, wantCode: apperr.CodeTaskArchived},
 	}
 
 	for _, tt := range tests {

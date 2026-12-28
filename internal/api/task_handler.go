@@ -37,6 +37,7 @@ func (h *taskHandler) ListApps(ctx context.Context, req gen.ListAppsRequestObjec
 func (h *taskHandler) ListTasks(ctx context.Context, req gen.ListTasksRequestObject) (gen.ListTasksResponseObject, error) {
 	res, err := h.taskService.ListTasks(ctx, services.ListTasksParams{
 		ProjectID: uuid.UUID(req.ProjectId),
+		Archived:  req.Params.Archived != nil && *req.Params.Archived,
 		Paging:    pagingParamsFromRequest(req.Params.PageSize, req.Params.PageToken),
 	})
 	if err != nil {
@@ -107,6 +108,7 @@ func taskSummaryToResponse(task domain.TaskSummary) gen.TaskSummary {
 		LastRun:          lastRunToResponse(task.LastRun),
 		LiveWorkerCount:  int32(task.LiveWorkerCount), //nolint:gosec // A count of live workers.
 		LastRegisteredAt: task.LastRegisteredAt,
+		ArchivedAt:       task.ArchivedAt,
 	}
 }
 
@@ -119,7 +121,9 @@ func taskToResponse(task domain.TaskDetail) gen.Task {
 		LastRun:          lastRunToResponse(task.LastRun),
 		Workers:          make([]gen.TaskWorker, 0, len(task.Workers)),
 		CreatedAt:        task.CreatedAt,
+		WaitingRunCount:  int64(task.WaitingRunCount),
 		LastRegisteredAt: task.LastRegisteredAt,
+		ArchivedAt:       task.ArchivedAt,
 	}
 
 	if task.Retry != nil {

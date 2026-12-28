@@ -83,20 +83,11 @@ LEFT JOIN runs lr ON lr.id = (
 WHERE t.project_id = @project_id::uuid
   AND t.id = @id::uuid;
 
--- name: TaskIsArchived :one
--- Named as in RunCreateInvoked.
-SELECT (archived_at IS NOT NULL)::boolean AS archived
-FROM tasks
-WHERE project_id = @project_id::uuid
-  AND CASE WHEN sqlc.narg(task_id)::uuid IS NULL
-           THEN app = @app::text AND name = @name::text
-           ELSE id = sqlc.narg(task_id)::uuid
-      END;
-
 -- name: TaskArchiveStale :execrows
 -- Archives at most @batch_size Tasks that no worker declared for @grace while their App has
 -- a live worker, or for @max_age while it has none, and removes their schedules and
--- triggers. SKIP LOCKED leaves a Task that a Register is storing. A Register that committed
+-- triggers. After a server outage a worker that is gone has no ended_at yet, so a live one
+-- also needs a recent heartbeat. SKIP LOCKED leaves a Task that a Register is storing. A Register that committed
 -- after this statement's snapshot is seen only in the locked row, by last_registered_at.
 WITH seen AS MATERIALIZED (
     SELECT declared.task_id, max(COALESCE(w.ended_at, 'infinity')) AS seen_at
@@ -104,7 +95,8 @@ WITH seen AS MATERIALIZED (
     CROSS JOIN LATERAL unnest(w.task_ids) AS declared (task_id)
     GROUP BY declared.task_id
 ), live_apps AS MATERIALIZED (
-    SELECT DISTINCT project_id, app FROM workers WHERE ended_at IS NULL
+    SELECT DISTINCT project_id, app FROM workers
+    WHERE ended_at IS NULL AND heartbeat_at > now() - @grace::interval
 ), batch AS MATERIALIZED (
     SELECT t.id
     FROM tasks t

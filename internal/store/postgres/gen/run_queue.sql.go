@@ -104,6 +104,7 @@ WITH batch AS MATERIALIZED (
     WHERE t.archived_at IS NOT NULL AND r.created_at < now() - $1::interval
     LIMIT $2::integer
     FOR UPDATE OF q SKIP LOCKED
+    FOR SHARE OF t SKIP LOCKED
 ), failed AS (
     DELETE FROM run_queue
     WHERE run_id IN (SELECT run_id FROM batch)
@@ -122,7 +123,8 @@ type QueueFailArchivedParams struct {
 }
 
 // Fails at most @batch_size queued Runs of archived Tasks that were created longer than
-// @max_age ago, so they no longer keep their partition.
+// @max_age ago, so they no longer keep their partition. The lock on the Task makes a
+// Register that brings it back wait, or this statement see it.
 // MATERIALIZED: picks the batch once, or a bad plan could take more than @batch_size.
 func (q *Queries) QueueFailArchived(ctx context.Context, db DBTX, arg QueueFailArchivedParams) (int64, error) {
 	result, err := db.Exec(ctx, queueFailArchived, arg.MaxAge, arg.BatchSize)

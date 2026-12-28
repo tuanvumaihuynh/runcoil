@@ -68,6 +68,10 @@ func TestIntegrationArchiveStaleTasks(t *testing.T) {
 		{name: "the whole app is down", registeredAgo: "60 days", workers: func(f *fixture) {
 			f.workerOf(f.taskID, "3 days")
 		}},
+		{name: "the only live worker stopped beating in an outage", registeredAgo: "3 days", workers: func(f *fixture) {
+			f.workerOf(other, "")
+			f.exec(`UPDATE workers SET heartbeat_at = now() - interval '2 days'`)
+		}},
 		{name: "the whole app is gone", registeredAgo: "60 days", want: 1, workers: func(f *fixture) {
 			f.workerOf(f.taskID, "31 days")
 		}},
@@ -201,4 +205,30 @@ func TestIntegrationFailArchivedRuns(t *testing.T) {
 	assert.Equal(t, new("task_archived"), code)
 	assert.Empty(t, f.table(old))
 	assert.Equal(t, "queue", f.table(recent))
+}
+
+func TestIntegrationFailArchivedRunsSkipsATaskBeingRegistered(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test")
+	}
+
+	ctx := context.Background()
+	f := newFixture(t)
+	runID := f.queuedRun("31 days")
+	f.exec(`UPDATE tasks SET archived_at = now()`)
+
+	tx, err := f.pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	_, err = tx.Exec(ctx, `UPDATE tasks SET archived_at = NULL`)
+	require.NoError(t, err)
+
+	failCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+
+	n, err := f.store.FailArchivedRuns(failCtx, 30*24*time.Hour, 10)
+	require.NoError(t, err, "it does not wait for the register")
+	assert.Zero(t, n)
+	assert.Equal(t, "queue", f.table(runID))
 }

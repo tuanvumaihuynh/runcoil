@@ -30,10 +30,10 @@ func TestLookupAndStore(t *testing.T) {
 	assert.Equal(t, "declined", rec.Message)
 }
 
-func TestUnwind(t *testing.T) {
+func TestAbort(t *testing.T) {
 	defer func() {
-		assert.True(t, IsUnwind(recover()))
+		assert.True(t, IsAbort(recover()))
 	}()
 
-	Unwind()
+	Abort()
 }

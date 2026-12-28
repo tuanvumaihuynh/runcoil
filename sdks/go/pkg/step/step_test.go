@@ -46,10 +46,10 @@ func newFakeRun(recorded map[string]runstate.Record) (*fakeRun, context.Context)
 	return f, runstate.With(context.Background(), f.st)
 }
 
-// unwound reports whether fn ended the attempt by unwinding.
-func unwound(fn func()) (ok bool) {
+// aborted reports whether fn ended the attempt by aborting.
+func aborted(fn func()) (ok bool) {
 	defer func() {
-		ok = runstate.IsUnwind(recover())
+		ok = runstate.IsAbort(recover())
 	}()
 
 	fn()
@@ -141,13 +141,13 @@ func TestDoReportsAFailure(t *testing.T) {
 	}
 }
 
-func TestDoUnwindsWhenTheAttemptEnded(t *testing.T) {
+func TestDoAbortsWhenTheAttemptEnded(t *testing.T) {
 	t.Run("before the Step", func(t *testing.T) {
 		f, ctx := newFakeRun(nil)
 		f.open = false
 
 		called := false
-		assert.True(t, unwound(func() {
+		assert.True(t, aborted(func() {
 			_, _ = Do(ctx, "charge", func(context.Context) (int, error) { called = true; return 1, nil })
 		}))
 		assert.False(t, called)
@@ -156,7 +156,7 @@ func TestDoUnwindsWhenTheAttemptEnded(t *testing.T) {
 	t.Run("while the Step ran", func(t *testing.T) {
 		f, ctx := newFakeRun(nil)
 
-		assert.True(t, unwound(func() {
+		assert.True(t, aborted(func() {
 			_, _ = Do(ctx, "charge", func(context.Context) (int, error) { f.open = false; return 1, nil })
 		}))
 		assert.Empty(t, f.reports)
@@ -166,7 +166,7 @@ func TestDoUnwindsWhenTheAttemptEnded(t *testing.T) {
 		f, ctx := newFakeRun(nil)
 		f.refuse = true
 
-		assert.True(t, unwound(func() {
+		assert.True(t, aborted(func() {
 			_, _ = Do(ctx, "charge", func(context.Context) (int, error) { return 1, nil })
 		}))
 	})
@@ -180,7 +180,7 @@ func TestDoNeedsAnID(t *testing.T) {
 	assert.EqualError(t, err, "step: id is required")
 }
 
-func TestDoUnwindsWhenTheAttemptEndsWhileItReports(t *testing.T) {
+func TestDoAbortsWhenTheAttemptEndsWhileItReports(t *testing.T) {
 	f, ctx := newFakeRun(nil)
 	report := f.st.Report
 	f.st.Report = func(ctx context.Context, r runstate.StepReport) (runstate.Record, bool) {
@@ -190,7 +190,7 @@ func TestDoUnwindsWhenTheAttemptEndsWhileItReports(t *testing.T) {
 		return rec, ok
 	}
 
-	assert.True(t, unwound(func() {
+	assert.True(t, aborted(func() {
 		_, _ = Do(ctx, "charge", func(context.Context) (int, error) { return 1, nil })
 	}), "code after the Step does not run once the attempt ended")
 }

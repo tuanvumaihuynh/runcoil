@@ -32,11 +32,11 @@ type State struct {
 	// Report sends the outcome of one Step to the server and waits for its answer. It
 	// returns the stored record and true. It returns false when the attempt ended, could
 	// not report, or the server scheduled a retry of the Step: the worker has then ended
-	// the attempt, and the caller must Unwind.
+	// the attempt, and the caller must Abort.
 	Report func(ctx context.Context, r StepReport) (Record, bool)
 
 	// Suspend sends a sleep or a wait, which ends the attempt either way: the caller must
-	// Unwind.
+	// Abort.
 	Suspend func(ctx context.Context, s Suspension)
 
 	// Send stores an Event as a Step, like Report.
@@ -204,18 +204,18 @@ type StepError struct {
 // Error returns the recorded message of the Step's error.
 func (e *StepError) Error() string { return e.Message }
 
-// unwind is the panic value that stops a handler whose attempt has ended.
-type unwind struct{}
+// abort is the panic value that stops a handler whose attempt has ended.
+type abort struct{}
 
-// Unwind stops the handler of an attempt that has ended. Only the SDK panics with it.
-// Code that recovers panics must re-panic it, as IsUnwind reports.
-func Unwind() {
-	panic(unwind{})
+// Abort stops the handler of an attempt that has ended. Only the SDK panics with it.
+// Code that recovers panics must re-panic it, as IsAbort reports.
+func Abort() {
+	panic(abort{})
 }
 
-// IsUnwind reports whether a recovered panic value is the one Unwind raises.
-func IsUnwind(v any) bool {
-	_, ok := v.(unwind)
+// IsAbort reports whether a recovered panic value is the one Abort raises.
+func IsAbort(v any) bool {
+	_, ok := v.(abort)
 
 	return ok
 }

@@ -336,7 +336,7 @@ func (w *Worker) forget(a *attempt) {
 func callHandler(ctx context.Context, h Handler, input []byte) (out []byte, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			if runstate.IsUnwind(r) {
+			if runstate.IsAbort(r) {
 				out, err = nil, errAttemptEnded
 				return
 			}

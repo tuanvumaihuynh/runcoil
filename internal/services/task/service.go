@@ -50,6 +50,7 @@ func (s *Service) ListTasks(ctx context.Context, params services.ListTasksParams
 
 	tasks, err := s.taskStore.ListTasks(ctx, store.ListTasksParams{
 		ProjectID: params.ProjectID,
+		Archived:  params.Archived,
 		AfterID:   afterID,
 		Limit:     params.Paging.Limit(),
 	})

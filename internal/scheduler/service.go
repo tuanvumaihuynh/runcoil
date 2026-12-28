@@ -44,6 +44,12 @@ const maxRetentionMaxAge = 120 * 24 * time.Hour
 // partitions a pass makes ahead: a server that went longer would meet a day with none.
 const maxRetentionInterval = 24 * time.Hour
 
+// staleTaskGrace is how long no worker may declare a Task, while its App has live workers,
+// before the Task is archived. It outlasts a restart and a rolling deploy.
+const staleTaskGrace = time.Hour
+
+const staleTaskCheckInterval = time.Minute
+
 // partitionRetryInterval is how often PreparePartitions looks again for partitions that
 // another server is making.
 const partitionRetryInterval = 500 * time.Millisecond
@@ -147,15 +153,18 @@ type Canceller interface {
 // Service does what is due at a time: it moves Runs whose wait in run_delayed is over to
 // the queue, fails queued Runs past their start deadline, ends the sessions of dead
 // workers, makes the Runs of schedules whose tick has come, cancels attempts past their
-// timeout, and resumes the Runs whose Event came or whose wait timed out. Each batch locks
+// timeout, resumes the Runs whose Event came or whose wait timed out, and archives the Tasks
+// that no worker declares any more. Each batch locks
 // its rows with SKIP LOCKED, so several servers can run one each. Apart from those jobs it
 // keeps the daily partitions, making the next days and dropping the expired ones, and
-// deletes expired idempotency keys, ended sessions and old ended workers.
+// deletes expired idempotency keys, ended sessions and old ended workers, and fails the old
+// queued Runs of archived Tasks.
 type Service struct {
 	cfg            Config
 	logger         *slog.Logger
 	runStore       store.RunStore
 	workerStore    store.WorkerStore
+	taskStore      store.TaskStore
 	sessionStore   store.SessionStore
 	partitionStore store.PartitionStore
 	canceller      Canceller
@@ -174,6 +183,7 @@ func New(
 	logger *slog.Logger,
 	runStore store.RunStore,
 	workerStore store.WorkerStore,
+	taskStore store.TaskStore,
 	sessionStore store.SessionStore,
 	partitionStore store.PartitionStore,
 	canceller Canceller,
@@ -183,6 +193,7 @@ func New(
 		logger:         logger,
 		runStore:       runStore,
 		workerStore:    workerStore,
+		taskStore:      taskStore,
 		sessionStore:   sessionStore,
 		partitionStore: partitionStore,
 		canceller:      canceller,
@@ -266,6 +277,9 @@ func (s *Service) Run(ctx context.Context) error {
 	events := time.NewTicker(s.cfg.EventProcessInterval)
 	defer events.Stop()
 
+	staleTasks := time.NewTicker(staleTaskCheckInterval)
+	defer staleTasks.Stop()
+
 	// The retention pass runs on its own goroutine: a concurrent detach waits for every
 	// transaction that uses the partition, and must not hold up the jobs above.
 	retentionCtx, cancelRetention := context.WithCancel(ctx)
@@ -297,6 +311,8 @@ func (s *Service) Run(ctx context.Context) error {
 		case <-events.C:
 			s.processEvents(ctx)
 			s.expireWaits(ctx)
+		case <-staleTasks.C:
+			s.archiveStaleTasks(ctx)
 		}
 	}
 }
@@ -308,6 +324,7 @@ func (s *Service) runRetention(ctx context.Context) {
 	defer ticker.Stop()
 
 	for {
+		s.failArchivedRuns(ctx)
 		s.keepPartitions(ctx)
 		s.deleteExpiredRows(ctx)
 
@@ -566,5 +583,53 @@ func (s *Service) expireWaits(ctx context.Context) {
 
 	if n > 0 {
 		s.logger.DebugContext(ctx, "waits timed out", slog.Int("runs", n))
+	}
+}
+
+// archiveStaleTasks archives one batch of Tasks that no worker declares any more. A failed
+// batch is tried again at the next tick.
+func (s *Service) archiveStaleTasks(ctx context.Context) {
+	n, err := s.taskStore.ArchiveStaleTasks(ctx, store.ArchiveStaleTasksParams{
+		Grace:     staleTaskGrace,
+		MaxAge:    s.cfg.RetentionMaxAge,
+		BatchSize: batchSize,
+	})
+	if err != nil {
+		if ctx.Err() == nil {
+			s.logger.ErrorContext(ctx, "archive stale tasks failed", slog.Any("error", err))
+		}
+
+		return
+	}
+
+	if n > 0 {
+		s.logger.InfoContext(ctx, "stale tasks archived", slog.Int("tasks", n))
+	}
+}
+
+// failArchivedRuns fails the queued Runs of archived Tasks older than the retention, a
+// batch at a time until a batch is short. It runs before the partitions are dropped, which
+// a queued Run would keep.
+func (s *Service) failArchivedRuns(ctx context.Context) {
+	total := 0
+	for ctx.Err() == nil {
+		n, err := s.runStore.FailArchivedRuns(ctx, s.cfg.RetentionMaxAge, batchSize)
+		total += n
+
+		if err != nil {
+			if ctx.Err() == nil {
+				s.logger.ErrorContext(ctx, "fail runs of archived tasks failed", slog.Any("error", err))
+			}
+
+			break
+		}
+
+		if n < batchSize {
+			break
+		}
+	}
+
+	if total > 0 {
+		s.logger.InfoContext(ctx, "runs of archived tasks failed", slog.Int("runs", total))
 	}
 }

@@ -62,6 +62,10 @@ func (s *Service) InvokeTask(ctx context.Context, params services.InvokeTaskPara
 			return uuid.Nil(), ErrTaskNotFound
 		}
 
+		if errors.Is(err, domain.ErrTaskArchived) {
+			return uuid.Nil(), ErrTaskArchived
+		}
+
 		return uuid.Nil(), fmt.Errorf("invoke task: %w", err)
 	}
 

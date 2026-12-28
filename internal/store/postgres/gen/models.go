@@ -215,6 +215,7 @@ type Task struct {
 	UpdatedAt        time.Time
 	LastRegisteredAt time.Time
 	Timeout          pgtype.Interval
+	ArchivedAt       *time.Time
 }
 
 type TaskTrigger struct {

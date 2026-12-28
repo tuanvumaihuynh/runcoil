@@ -117,7 +117,7 @@ type LastRun struct {
 }
 
 // TaskSummary is a Task as a list shows it. Schedule and LastRun are nil when it has
-// none.
+// none. ArchivedAt is set once no worker declares the Task any more.
 type TaskSummary struct {
 	ID               uuid.UUID
 	App              string
@@ -126,16 +126,19 @@ type TaskSummary struct {
 	LastRun          *LastRun
 	LiveWorkerCount  int
 	LastRegisteredAt time.Time
+	ArchivedAt       *time.Time
 }
 
 // TaskDetail is a Task with its settings and the live workers that serve it, newest
-// first. Retry and StartDeadline are nil when the Task does not set them.
+// first. Retry and StartDeadline are nil when the Task does not set them. WaitingRunCount
+// is how many of its Runs wait for a worker.
 type TaskDetail struct {
 	TaskSummary
-	Retry         *RetryPolicy
-	StartDeadline *time.Duration
-	Workers       []TaskWorker
-	CreatedAt     time.Time
+	Retry           *RetryPolicy
+	StartDeadline   *time.Duration
+	Workers         []TaskWorker
+	CreatedAt       time.Time
+	WaitingRunCount int
 }
 
 // TaskWorker is a live worker that serves a Task.

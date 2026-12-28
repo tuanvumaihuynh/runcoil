@@ -54,7 +54,7 @@ NotFound:
         message: project not found
 
 Conflict:
-  description: "already_exists or last_server_admin: the request clashes with what exists."
+  description: "already_exists, last_server_admin or task_archived: the request clashes with what exists."
   content:
     application/json:
       schema:

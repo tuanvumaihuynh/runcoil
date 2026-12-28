@@ -93,7 +93,7 @@ The server does not read a `.env` file. A duration is a Go duration, such as `10
 
 The server stores Runs, Steps, and Events in one PostgreSQL partition per UTC day, and the first pass after all of a day is older than `retention.max-age` drops the whole day, so a row can stay longer than that. Steps sit in the day of their Run. Runs and Events are dropped separately: a Run that has not ended keeps the Runs and Steps of its day, and an Event that the server has not processed keeps the Events of its day. A Run that has not ended does not keep Events.
 
-The same pass deletes expired idempotency keys, ended dashboard sessions, and workers that ended longer than `retention.max-age` ago.
+The same pass deletes expired idempotency keys, ended dashboard sessions, and workers that ended longer than `retention.max-age` ago. It also fails the Runs of [archived Tasks](/concepts/tasks-and-runs/#removed-tasks) that waited for a worker longer than that.
 
 ### Dashboard users
 

@@ -6,13 +6,13 @@ import { usePagedQuery } from "@/lib/paged-query";
 
 const refetchInterval = 10_000;
 
-export function useTasks(projectId: string) {
+export function useTasks(projectId: string, { archived = false }: { archived?: boolean } = {}) {
   return usePagedQuery({
     path: "/projects/{projectId}/tasks",
-    params: { path: { projectId } },
+    params: { path: { projectId }, query: { archived } },
     fetchPage: ({ pageSize, pageToken, signal }) =>
       client.GET("/projects/{projectId}/tasks", {
-        params: { path: { projectId }, query: { pageSize, pageToken } },
+        params: { path: { projectId }, query: { archived, pageSize, pageToken } },
         signal,
       }),
     refetchInterval,

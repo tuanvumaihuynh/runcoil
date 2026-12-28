@@ -14,6 +14,7 @@ import (
 
 	"github.com/runcoil/runcoil/internal/domain"
 	"github.com/runcoil/runcoil/internal/store"
+	"github.com/runcoil/runcoil/internal/store/local"
 )
 
 type streamStore struct {
@@ -47,11 +48,13 @@ func (f *streamStore) ClaimRuns(_ context.Context, params domain.ClaimRunsParams
 	return f.claim(params)
 }
 
+func (f *streamStore) BeatDispatcher(context.Context, uuid.UUID) error { return nil }
+
 func newStreamService(t *testing.T, store store.WorkerStore) *Service {
 	t.Helper()
 
 	cfg := Config{Port: 7070, ClaimInterval: time.Hour, HeartbeatInterval: time.Hour, WorkerTTL: 2 * time.Hour, MaxLostAttempts: 5}
-	return New(cfg, slog.New(slog.DiscardHandler), store, nil, nil, nil, nil, nil)
+	return New(cfg, slog.New(slog.DiscardHandler), store, nil, nil, local.NewNotifier(), nil, nil, nil)
 }
 
 // newStream returns a stream whose worker already runs slots - free attempts.
@@ -63,6 +66,7 @@ func newStream(workerID uuid.UUID, slots, free, buffer int) *stream {
 		out:      make(chan streamMessage, buffer),
 		ended:    make(chan struct{}),
 		held:     map[domain.Lease]struct{}{},
+		taskIDs:  []uuid.UUID{uuid.New()},
 		attached: true,
 	}
 	for range slots - free {
@@ -221,6 +225,66 @@ func TestClaimAllPushesTheAssigns(t *testing.T) {
 	assert.Equal(t, s.id, got.DispatcherID)
 	assert.Equal(t, 1, st.free())
 	assert.Len(t, st.out, 1)
+}
+
+func TestClaimAllAsksOnceForAnEmptyQueue(t *testing.T) {
+	shared, own := uuid.New(), uuid.New()
+	tests := []struct {
+		name    string
+		tasks   [][]uuid.UUID
+		claimed int // of each stream's 2 free slots
+		want    int
+	}{
+		{name: "the same task", tasks: [][]uuid.UUID{{shared}, {shared}, {shared}}, claimed: 1, want: 1},
+		{name: "a queue with more runs", tasks: [][]uuid.UUID{{shared}, {shared}, {shared}}, claimed: 2, want: 3},
+		{name: "different tasks", tasks: [][]uuid.UUID{{shared}, {own}}, want: 2},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			claims := 0
+			s := newStreamService(t, &streamStore{claim: func(domain.ClaimRunsParams) ([]domain.Assign, error) {
+				claims++
+
+				var assigns []domain.Assign
+				for range tt.claimed {
+					assigns = append(assigns, assign())
+				}
+
+				return assigns, nil
+			}})
+			for _, taskIDs := range tt.tasks {
+				st := newStream(uuid.New(), 2, 2, 2)
+				st.taskIDs = taskIDs
+				s.put(st)
+			}
+
+			s.claimAll(context.Background())
+
+			assert.Equal(t, tt.want, claims)
+		})
+	}
+}
+
+func TestAQueuedRunIsClaimedBeforeTheNextTick(t *testing.T) {
+	claimed := make(chan struct{}, 8)
+	s := newStreamService(t, &streamStore{claim: func(domain.ClaimRunsParams) ([]domain.Assign, error) {
+		claimed <- struct{}{}
+		return nil, nil
+	}})
+	s.put(newStream(uuid.New(), 1, 1, 1))
+	start(t, s)
+	t.Cleanup(s.Stop)
+
+	for _, when := range []string{"at the start", "after a wake-up"} {
+		select {
+		case <-claimed:
+		case <-time.After(5 * time.Second):
+			require.FailNow(t, "no claim "+when)
+		}
+
+		s.notifier.Notify(context.Background(), store.TopicRunQueue)
+	}
 }
 
 func TestListen(t *testing.T) {

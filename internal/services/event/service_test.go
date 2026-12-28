@@ -15,6 +15,7 @@ import (
 	"github.com/runcoil/runcoil/internal/domain"
 	"github.com/runcoil/runcoil/internal/services"
 	"github.com/runcoil/runcoil/internal/store"
+	"github.com/runcoil/runcoil/internal/store/local"
 )
 
 type fakeEventStore struct {
@@ -31,7 +32,7 @@ func TestSendEvent(t *testing.T) {
 	projectID := uuid.NewV7()
 	key := "bank/BR-7"
 
-	id, err := New(time.Hour, eventStore).SendEvent(context.Background(), services.SendEventParams{
+	id, err := New(time.Hour, eventStore, local.NewNotifier()).SendEvent(context.Background(), services.SendEventParams{
 		ProjectID:      projectID,
 		Name:           "payment.settled",
 		Key:            "42",
@@ -57,7 +58,7 @@ func TestSendEvent(t *testing.T) {
 func TestSendEventTakesEmptyDataAsNone(t *testing.T) {
 	eventStore := &fakeEventStore{}
 
-	_, err := New(time.Hour, eventStore).SendEvent(context.Background(), services.SendEventParams{Name: "paid", Data: []byte{}})
+	_, err := New(time.Hour, eventStore, local.NewNotifier()).SendEvent(context.Background(), services.SendEventParams{Name: "paid", Data: []byte{}})
 	require.NoError(t, err)
 
 	assert.Nil(t, eventStore.sent[0].Event.Payload)
@@ -83,7 +84,7 @@ func TestSendEventRefused(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			eventStore := &fakeEventStore{}
 
-			_, err := New(time.Hour, eventStore).SendEvent(context.Background(), tt.params)
+			_, err := New(time.Hour, eventStore, local.NewNotifier()).SendEvent(context.Background(), tt.params)
 
 			var appErr *apperr.Error
 			require.True(t, errors.As(err, &appErr))

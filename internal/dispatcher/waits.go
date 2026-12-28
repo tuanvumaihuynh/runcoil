@@ -9,6 +9,7 @@ import (
 
 	"github.com/runcoil/runcoil/internal/apperr"
 	"github.com/runcoil/runcoil/internal/domain"
+	"github.com/runcoil/runcoil/internal/store"
 )
 
 // Sleep ends the attempt and puts its Run to sleep. The worker's slot is free.
@@ -41,6 +42,10 @@ func (s *Service) WaitForEvent(ctx context.Context, params domain.WaitParams) er
 	}
 
 	s.release(params.WorkerID, params.Lease)
+	if outcome.Resolved {
+		s.notifier.Notify(ctx, store.TopicRunQueue)
+	}
+
 	s.logger.DebugContext(ctx, "run waits for an event",
 		slog.String("run_id", params.Lease.RunID.String()),
 		slog.String("step_id", params.StepID),
@@ -66,6 +71,8 @@ func (s *Service) SendEventStep(ctx context.Context, params domain.SendEventStep
 	if err != nil {
 		return domain.StepRecord{}, s.leaseCallError(params.WorkerID, params.Lease, "send event", err)
 	}
+
+	s.notifier.Notify(ctx, store.TopicEventInbox)
 
 	return record, nil
 }

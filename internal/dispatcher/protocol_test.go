@@ -14,6 +14,7 @@ import (
 	"github.com/runcoil/runcoil/internal/apperr"
 	"github.com/runcoil/runcoil/internal/domain"
 	"github.com/runcoil/runcoil/internal/store"
+	"github.com/runcoil/runcoil/internal/store/local"
 )
 
 func TestRegistrationError(t *testing.T) {
@@ -75,6 +76,7 @@ func retryService(jitter float64, runStore store.RunStore) *Service {
 		}},
 		logger:   slog.New(slog.DiscardHandler),
 		runStore: runStore,
+		notifier: local.NewNotifier(),
 		streams:  map[uuid.UUID]*stream{},
 	}
 }
@@ -368,7 +370,7 @@ func newRegisterService(t *testing.T, workerStore store.WorkerStore, apiKeyStore
 	t.Helper()
 
 	cfg := Config{Port: 7070, ClaimInterval: time.Hour, HeartbeatInterval: time.Hour, WorkerTTL: 2 * time.Hour, MaxLostAttempts: 5}
-	return New(cfg, slog.New(slog.DiscardHandler), workerStore, nil, apiKeyStore, nil, nil, nil)
+	return New(cfg, slog.New(slog.DiscardHandler), workerStore, nil, apiKeyStore, local.NewNotifier(), nil, nil, nil)
 }
 
 func TestRegisterRecordsTheKeyUseAtTheNextFlush(t *testing.T) {

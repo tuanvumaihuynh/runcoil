@@ -47,9 +47,10 @@ var _ services.RunService = (*Service)(nil)
 type Service struct {
 	cfg      Config
 	runStore store.RunStore
+	notifier store.Notifier
 }
 
 // New creates the run service.
-func New(cfg Config, runStore store.RunStore) *Service {
-	return &Service{cfg: cfg, runStore: runStore}
+func New(cfg Config, runStore store.RunStore, notifier store.Notifier) *Service {
+	return &Service{cfg: cfg, runStore: runStore, notifier: notifier}
 }

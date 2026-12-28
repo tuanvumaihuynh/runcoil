@@ -18,6 +18,7 @@ import (
 
 	"github.com/runcoil/runcoil/internal/domain"
 	"github.com/runcoil/runcoil/internal/store"
+	"github.com/runcoil/runcoil/internal/store/local"
 	runcoilv1 "github.com/runcoil/runcoil/proto/gen/go/runcoil/v1"
 	"github.com/runcoil/runcoil/proto/gen/go/runcoil/v1/runcoilv1connect"
 )
@@ -84,7 +85,7 @@ func newTestService(t *testing.T, port int) *Service {
 	t.Helper()
 
 	cfg := Config{Port: port, ClaimInterval: time.Hour, HeartbeatInterval: time.Hour, WorkerTTL: 2 * time.Hour}
-	return New(cfg, slog.New(slog.DiscardHandler), fakeWorkerStore{}, nil, nil, nil, nil, nil)
+	return New(cfg, slog.New(slog.DiscardHandler), fakeWorkerStore{}, nil, nil, local.NewNotifier(), nil, nil, nil)
 }
 
 // start serves s on a listener of its own and returns its base URL and the result of serve.

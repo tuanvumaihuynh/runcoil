@@ -23,6 +23,7 @@ import (
 	"github.com/runcoil/runcoil/internal/services/task"
 	"github.com/runcoil/runcoil/internal/services/user"
 	"github.com/runcoil/runcoil/internal/services/worker"
+	"github.com/runcoil/runcoil/internal/store/local"
 	"github.com/runcoil/runcoil/internal/store/postgres"
 	"github.com/runcoil/runcoil/internal/store/postgres/gen"
 	"github.com/runcoil/runcoil/pkg/configutil"
@@ -70,6 +71,7 @@ func run() error {
 	db := postgres.NewClient(pool)
 	queries := gen.Queries{}
 	store := postgres.NewStore(db, queries)
+	notifier := local.NewNotifier()
 
 	seedService := seed.New(cfg.Seed, logger, store)
 	if err := seedService.Seed(ctx); err != nil {
@@ -83,9 +85,9 @@ func run() error {
 	projectService := project.New(store, store)
 	apiKeyService := apikey.New(logger, store)
 	workerService := worker.New(store)
-	runService := runservice.New(cfg.Run, store)
+	runService := runservice.New(cfg.Run, store, notifier)
 	taskService := task.New(store)
-	eventService := event.New(cfg.Run.IdempotencyWindow, store)
+	eventService := event.New(cfg.Run.IdempotencyWindow, store, notifier)
 
 	cfg.Dispatcher.MaxLostAttempts = cfg.Scheduler.MaxLostAttempts
 	dispatcherService := dispatcher.New(
@@ -94,6 +96,7 @@ func run() error {
 		store,
 		store,
 		store,
+		notifier,
 		apiKeyService,
 		runService,
 		eventService,
@@ -101,7 +104,7 @@ func run() error {
 
 	cfg.Scheduler.WorkerTTL = cfg.Dispatcher.WorkerTTL
 	cfg.Scheduler.SessionMaxInactive = cfg.Account.SessionMaxInactive
-	schedulerService := scheduler.New(cfg.Scheduler, logger, store, store, store, store, store, dispatcherService)
+	schedulerService := scheduler.New(cfg.Scheduler, logger, store, store, store, store, store, notifier, dispatcherService)
 	if err := schedulerService.PreparePartitions(ctx); err != nil {
 		return fmt.Errorf("prepare partitions: %w", err)
 	}

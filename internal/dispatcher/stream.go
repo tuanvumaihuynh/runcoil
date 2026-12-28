@@ -10,6 +10,7 @@ import (
 
 	"github.com/runcoil/runcoil/internal/apperr"
 	"github.com/runcoil/runcoil/internal/domain"
+	"github.com/runcoil/runcoil/internal/store"
 )
 
 // streamBuffer is how many messages wait for a stream: an Assign for every slot a worker
@@ -104,6 +105,10 @@ func (s *Service) Listen(
 		return attachError(err)
 	}
 	defer s.drop(worker.ID, streamID)
+
+	if attached.Requeued > 0 {
+		s.notifier.Notify(ctx, store.TopicRunQueue)
+	}
 
 	free := s.finishAttach(st, attached.NotHeld)
 

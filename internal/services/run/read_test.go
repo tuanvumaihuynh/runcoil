@@ -13,6 +13,7 @@ import (
 	"github.com/runcoil/runcoil/internal/domain"
 	"github.com/runcoil/runcoil/internal/services"
 	"github.com/runcoil/runcoil/internal/store"
+	"github.com/runcoil/runcoil/internal/store/local"
 	"github.com/runcoil/runcoil/pkg/paging"
 )
 
@@ -43,7 +44,7 @@ func TestListRuns(t *testing.T) {
 	filter := domain.RunFilter{Statuses: []domain.RunStatus{domain.RunStatusFailed}, TaskID: &taskID}
 	runStore := &fakeRunStore{runs: runs}
 
-	page, err := New(Config{}, runStore).ListRuns(context.Background(), services.ListRunsParams{
+	page, err := New(Config{}, runStore, local.NewNotifier()).ListRuns(context.Background(), services.ListRunsParams{
 		ProjectID: projectID,
 		Filter:    filter,
 		Paging:    paging.Params{PageSize: 2},
@@ -53,7 +54,7 @@ func TestListRuns(t *testing.T) {
 	assert.Equal(t, runs[:2], page.Items)
 	assert.Equal(t, store.ListRunsParams{ProjectID: projectID, Filter: filter, Limit: 3}, runStore.listed)
 
-	_, err = New(Config{}, runStore).ListRuns(context.Background(), services.ListRunsParams{
+	_, err = New(Config{}, runStore, local.NewNotifier()).ListRuns(context.Background(), services.ListRunsParams{
 		ProjectID: projectID,
 		Paging:    paging.Params{PageSize: 2, PageToken: page.NextPageToken},
 	})
@@ -63,7 +64,7 @@ func TestListRuns(t *testing.T) {
 }
 
 func TestListRunsRefused(t *testing.T) {
-	_, err := New(Config{}, &fakeRunStore{}).ListRuns(context.Background(), services.ListRunsParams{
+	_, err := New(Config{}, &fakeRunStore{}, local.NewNotifier()).ListRuns(context.Background(), services.ListRunsParams{
 		Paging: paging.Params{PageToken: "not a token"},
 	})
 
@@ -73,7 +74,7 @@ func TestListRunsRefused(t *testing.T) {
 	assert.Equal(t, "pageToken", appErr.Details["field"])
 
 	storeErr := errors.New("down")
-	_, err = New(Config{}, &fakeRunStore{err: storeErr}).ListRuns(context.Background(), services.ListRunsParams{})
+	_, err = New(Config{}, &fakeRunStore{err: storeErr}, local.NewNotifier()).ListRuns(context.Background(), services.ListRunsParams{})
 
 	require.ErrorIs(t, err, storeErr)
 }
@@ -82,18 +83,18 @@ func TestGetRun(t *testing.T) {
 	projectID, runID := uuid.NewV7(), uuid.NewV7()
 	runStore := &fakeRunStore{run: domain.RunDetail{RunSummary: domain.RunSummary{ID: runID}}}
 
-	run, err := New(Config{}, runStore).GetRun(context.Background(), services.GetRunParams{ProjectID: projectID, RunID: runID})
+	run, err := New(Config{}, runStore, local.NewNotifier()).GetRun(context.Background(), services.GetRunParams{ProjectID: projectID, RunID: runID})
 	require.NoError(t, err)
 
 	assert.Equal(t, runID, run.ID)
 	assert.Equal(t, [2]uuid.UUID{projectID, runID}, runStore.gotIDs)
 
-	_, err = New(Config{}, &fakeRunStore{err: domain.ErrRunNotFound}).GetRun(context.Background(), services.GetRunParams{ProjectID: projectID, RunID: runID})
+	_, err = New(Config{}, &fakeRunStore{err: domain.ErrRunNotFound}, local.NewNotifier()).GetRun(context.Background(), services.GetRunParams{ProjectID: projectID, RunID: runID})
 
 	require.ErrorIs(t, err, ErrRunNotFound)
 
 	storeErr := errors.New("down")
-	_, err = New(Config{}, &fakeRunStore{err: storeErr}).GetRun(context.Background(), services.GetRunParams{ProjectID: projectID, RunID: runID})
+	_, err = New(Config{}, &fakeRunStore{err: storeErr}, local.NewNotifier()).GetRun(context.Background(), services.GetRunParams{ProjectID: projectID, RunID: runID})
 
 	require.ErrorIs(t, err, storeErr)
 }

@@ -17,6 +17,7 @@ import (
 
 	"github.com/runcoil/runcoil/internal/apperr"
 	"github.com/runcoil/runcoil/internal/services"
+	"github.com/runcoil/runcoil/internal/store/local"
 	runcoilv1 "github.com/runcoil/runcoil/proto/gen/go/runcoil/v1"
 	"github.com/runcoil/runcoil/proto/gen/go/runcoil/v1/runcoilv1connect"
 )
@@ -78,7 +79,7 @@ func newClient(t *testing.T, apiKeyService *fakeAPIKeyService, runService *fakeR
 	t.Helper()
 
 	cfg := Config{Port: 7070, ClaimInterval: time.Hour, HeartbeatInterval: time.Hour, WorkerTTL: 2 * time.Hour}
-	s := New(cfg, slog.New(slog.DiscardHandler), fakeWorkerStore{}, nil, nil, apiKeyService, runService, runService)
+	s := New(cfg, slog.New(slog.DiscardHandler), fakeWorkerStore{}, nil, nil, local.NewNotifier(), apiKeyService, runService, runService)
 	base, done := start(t, s)
 	t.Cleanup(func() {
 		s.Stop()

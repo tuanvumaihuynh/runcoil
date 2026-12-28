@@ -13,6 +13,7 @@ import (
 
 	"github.com/runcoil/runcoil/internal/apperr"
 	"github.com/runcoil/runcoil/internal/domain"
+	"github.com/runcoil/runcoil/internal/store"
 )
 
 // sessionTokenBytes is the size of a session token: 256 random bits.
@@ -145,6 +146,9 @@ func (s *Service) Deregister(ctx context.Context, worker domain.Worker, reason s
 	}
 
 	s.endWorker(worker.ID)
+	if released.Requeued > 0 {
+		s.notifier.Notify(ctx, store.TopicRunQueue)
+	}
 
 	s.logger.InfoContext(ctx, "worker deregistered",
 		slog.String("worker_id", worker.ID.String()),

@@ -15,6 +15,7 @@ import (
 	"github.com/runcoil/runcoil/internal/domain"
 	"github.com/runcoil/runcoil/internal/services"
 	"github.com/runcoil/runcoil/internal/store"
+	"github.com/runcoil/runcoil/internal/store/local"
 )
 
 type fakeInvokeStore struct {
@@ -38,7 +39,7 @@ func TestInvokeTask(t *testing.T) {
 	key := "order-42"
 	delay := time.Minute
 
-	got, err := New(Config{IdempotencyWindow: time.Hour}, runStore).InvokeTask(context.Background(), services.InvokeTaskParams{
+	got, err := New(Config{IdempotencyWindow: time.Hour}, runStore, local.NewNotifier()).InvokeTask(context.Background(), services.InvokeTaskParams{
 		ProjectID:      projectID,
 		App:            "shop",
 		Task:           "charge",
@@ -65,7 +66,7 @@ func TestInvokeTaskTakesEmptyValuesAsNone(t *testing.T) {
 	runStore := &fakeInvokeStore{}
 	zero := time.Duration(0)
 
-	_, err := New(Config{}, runStore).InvokeTask(context.Background(), services.InvokeTaskParams{
+	_, err := New(Config{}, runStore, local.NewNotifier()).InvokeTask(context.Background(), services.InvokeTaskParams{
 		App:   "shop",
 		Task:  "charge",
 		Input: []byte{},
@@ -75,6 +76,22 @@ func TestInvokeTaskTakesEmptyValuesAsNone(t *testing.T) {
 
 	assert.Nil(t, runStore.invoked[0].Input)
 	assert.Nil(t, runStore.invoked[0].Delay)
+}
+
+func TestInvokeTaskWakesTheClaim(t *testing.T) {
+	notifier := local.NewNotifier()
+	queued := notifier.Subscribe(store.TopicRunQueue)
+	<-queued
+
+	s := New(Config{}, &fakeInvokeStore{}, notifier)
+	delay := time.Minute
+	_, err := s.InvokeTask(context.Background(), services.InvokeTaskParams{App: "shop", Task: "charge", Delay: &delay})
+	require.NoError(t, err)
+	assert.Empty(t, queued, "a delayed Run is not queued yet")
+
+	_, err = s.InvokeTask(context.Background(), services.InvokeTaskParams{App: "shop", Task: "charge"})
+	require.NoError(t, err)
+	assert.Len(t, queued, 1)
 }
 
 func TestInvokeTaskRefused(t *testing.T) {
@@ -96,7 +113,7 @@ func TestInvokeTaskRefused(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			runStore := &fakeInvokeStore{err: tt.storeErr}
 
-			_, err := New(Config{}, runStore).InvokeTask(context.Background(), services.InvokeTaskParams{
+			_, err := New(Config{}, runStore, local.NewNotifier()).InvokeTask(context.Background(), services.InvokeTaskParams{
 				App:            "shop",
 				Task:           "charge",
 				Input:          []byte(tt.input),
@@ -113,7 +130,7 @@ func TestInvokeTaskRefused(t *testing.T) {
 func TestInvokeTaskPassesAnUnexpectedErrorUp(t *testing.T) {
 	storeErr := errors.New("down")
 
-	_, err := New(Config{}, &fakeInvokeStore{err: storeErr}).InvokeTask(context.Background(), services.InvokeTaskParams{App: "shop", Task: "charge"})
+	_, err := New(Config{}, &fakeInvokeStore{err: storeErr}, local.NewNotifier()).InvokeTask(context.Background(), services.InvokeTaskParams{App: "shop", Task: "charge"})
 
 	require.ErrorIs(t, err, storeErr)
 
@@ -126,9 +143,9 @@ func TestInvokeTaskTakesADelayUnderAMicrosecondAsNone(t *testing.T) {
 	tiny := 500 * time.Nanosecond
 	odd := time.Second + 1500*time.Nanosecond
 
-	_, err := New(Config{}, runStore).InvokeTask(context.Background(), services.InvokeTaskParams{App: "shop", Task: "charge", Delay: &tiny})
+	_, err := New(Config{}, runStore, local.NewNotifier()).InvokeTask(context.Background(), services.InvokeTaskParams{App: "shop", Task: "charge", Delay: &tiny})
 	require.NoError(t, err)
-	_, err = New(Config{}, runStore).InvokeTask(context.Background(), services.InvokeTaskParams{App: "shop", Task: "charge", Delay: &odd})
+	_, err = New(Config{}, runStore, local.NewNotifier()).InvokeTask(context.Background(), services.InvokeTaskParams{App: "shop", Task: "charge", Delay: &odd})
 	require.NoError(t, err)
 
 	assert.Nil(t, runStore.invoked[0].Delay)
@@ -140,7 +157,7 @@ func TestInvokeTaskByID(t *testing.T) {
 	runStore := &fakeInvokeStore{runID: uuid.NewV7()}
 	taskID := uuid.NewV7()
 
-	_, err := New(Config{IdempotencyWindow: time.Hour}, runStore).InvokeTask(context.Background(), services.InvokeTaskParams{
+	_, err := New(Config{IdempotencyWindow: time.Hour}, runStore, local.NewNotifier()).InvokeTask(context.Background(), services.InvokeTaskParams{
 		ProjectID: uuid.NewV7(),
 		TaskID:    &taskID,
 	})

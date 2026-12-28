@@ -1,7 +1,7 @@
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { Link, useMatch, useMatchRoute } from "@tanstack/react-router";
 import { ListChecks, Play, Server, Settings, Shield } from "lucide-react";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 import {
   Sidebar,
@@ -21,13 +21,14 @@ import {
 import { ProjectSwitcher } from "@/components/project-switcher";
 import { ServerVersion } from "@/components/server-version";
 import { meQueryOptions } from "@/features/auth/queries";
+import { AppTaskTree } from "@/features/tasks/components/app-task-tree";
 import { pickLandingProject, readLastProject, storeLastProject } from "@/lib/last-project";
 import { hasPermission } from "@/lib/permissions";
 
 const projectNav = [
   { title: "Runs", to: "/projects/$projectId/runs", icon: Play },
-  { title: "Tasks", to: "/projects/$projectId/tasks", icon: ListChecks },
   { title: "Workers", to: "/projects/$projectId/workers", icon: Server },
+  { title: "Tasks", to: "/projects/$projectId/tasks", icon: ListChecks },
 ] as const;
 
 export function AppSidebar() {
@@ -37,8 +38,21 @@ export function AppSidebar() {
     shouldThrow: false,
     select: (match) => match.params.projectId,
   });
+  const currentTaskId = useMatch({
+    from: "/_app/projects/$projectId/tasks/$taskId",
+    shouldThrow: false,
+    select: (match) => match.params.taskId,
+  });
   const matchRoute = useMatchRoute();
-  const { setOpenMobile } = useSidebar();
+  const { state, isMobile, setOpenMobile } = useSidebar();
+  // The phone sheet always shows the whole sidebar.
+  const treeShown = isMobile || state === "expanded";
+
+  const [closedOnTaskId, setClosedOnTaskId] = useState<string>();
+  // Forgotten on leaving the page, so that coming back to the Task opens its App again.
+  if (closedOnTaskId !== undefined && closedOnTaskId !== currentTaskId) {
+    setClosedOnTaskId(undefined);
+  }
 
   // On a project route that project; elsewhere the last one opened, then the first one.
   const routeProject = me.projects.find((project) => project.id === routeProjectId);
@@ -63,34 +77,53 @@ export function AppSidebar() {
           <SidebarTrigger className="shrink-0" />
         </div>
       </SidebarHeader>
-      <SidebarContent>
+      <SidebarContent className="gap-0 overflow-hidden">
         {current && (
-          <SidebarGroup>
-            <SidebarGroupContent>
-              <SidebarMenu>
-                {projectNav.map((item) => (
-                  <SidebarMenuItem key={item.to}>
-                    <SidebarMenuButton
-                      asChild
-                      isActive={Boolean(
-                        matchRoute({ to: item.to, params: { projectId: current.id }, fuzzy: true }),
-                      )}
-                      tooltip={item.title}
-                    >
-                      <Link
-                        to={item.to}
-                        params={{ projectId: current.id }}
-                        onClick={closeMobileNav}
-                      >
-                        <item.icon />
-                        <span>{item.title}</span>
-                      </Link>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                ))}
-              </SidebarMenu>
-            </SidebarGroupContent>
-          </SidebarGroup>
+          <>
+            <SidebarGroup className="pb-0">
+              <SidebarGroupContent>
+                <SidebarMenu>
+                  {projectNav.map((item) => {
+                    // With the tree shown, a Task's page marks the Task's row, not "Tasks".
+                    const exact = treeShown && item.to === "/projects/$projectId/tasks";
+                    return (
+                      <SidebarMenuItem key={item.to}>
+                        <SidebarMenuButton
+                          asChild
+                          isActive={Boolean(
+                            matchRoute({
+                              to: item.to,
+                              params: { projectId: current.id },
+                              fuzzy: !exact,
+                            }),
+                          )}
+                          tooltip={item.title}
+                        >
+                          <Link
+                            to={item.to}
+                            params={{ projectId: current.id }}
+                            activeOptions={{ exact }}
+                            onClick={closeMobileNav}
+                          >
+                            <item.icon />
+                            <span>{item.title}</span>
+                          </Link>
+                        </SidebarMenuButton>
+                      </SidebarMenuItem>
+                    );
+                  })}
+                </SidebarMenu>
+              </SidebarGroupContent>
+            </SidebarGroup>
+            <AppTaskTree
+              key={current.id}
+              projectId={current.id}
+              currentTaskId={currentTaskId}
+              closedOnTaskId={closedOnTaskId}
+              onCloseCurrentApp={setClosedOnTaskId}
+              onNavigate={closeMobileNav}
+            />
+          </>
         )}
       </SidebarContent>
       <SidebarSeparator className="data-horizontal:w-auto" />

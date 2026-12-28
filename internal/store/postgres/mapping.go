@@ -378,6 +378,7 @@ func taskSummaryFromRow(row gen.TaskListRow) domain.TaskSummary {
 		LastRun:          lastRun(row.LastRunID, row.LastRunStatus, row.LastRunCreatedAt),
 		LiveWorkerCount:  int(row.LiveWorkerCount),
 		LastRegisteredAt: row.LastRegisteredAt,
+		ArchivedAt:       row.ArchivedAt,
 	}
 }
 
@@ -411,11 +412,13 @@ func taskDetailFromRow(row gen.TaskGetRow, workers []gen.WorkerListLiveByTaskRow
 			LastRun:          lastRun(row.LastRunID, row.LastRunStatus, row.LastRunCreatedAt),
 			LiveWorkerCount:  len(workers),
 			LastRegisteredAt: row.LastRegisteredAt,
+			ArchivedAt:       row.ArchivedAt,
 		},
-		Retry:         retry,
-		StartDeadline: duration(row.StartDeadline),
-		Workers:       make([]domain.TaskWorker, 0, len(workers)),
-		CreatedAt:     row.CreatedAt,
+		Retry:           retry,
+		StartDeadline:   duration(row.StartDeadline),
+		Workers:         make([]domain.TaskWorker, 0, len(workers)),
+		CreatedAt:       row.CreatedAt,
+		WaitingRunCount: int(row.WaitingRunCount),
 	}
 
 	for _, worker := range workers {

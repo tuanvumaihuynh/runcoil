@@ -40,6 +40,7 @@ const (
 	FailureCodeOutputNotEncodable FailureCode = "output_not_encodable"
 	FailureCodeOutputTooLarge     FailureCode = "output_too_large"
 	FailureCodeTimeout            FailureCode = "timeout"
+	FailureCodeTaskArchived       FailureCode = "task_archived"
 )
 
 // Retriable reports whether a failure of this code may be tried again. A panic and an

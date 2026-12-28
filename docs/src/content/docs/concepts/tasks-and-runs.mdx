@@ -28,6 +28,21 @@ if err := worker.Start(ctx); err != nil {
 
 `"shop"` is the app. A Task is identified by its app and its name, so every process that runs the same Tasks uses the same app name. `Start` sends the Tasks to the server and returns when the server accepts them.
 
+Every process of an app must register the same Tasks. To run Tasks in separate processes, give each group its own app name.
+
+## Removed Tasks
+
+When you remove or rename a Task in your code, the server archives the old one. It archives a Task in one of these cases:
+
+- No worker with the Task has been connected for 1 hour, while other workers of its app are connected.
+- No worker of its app is connected, and none with the Task has been for `retention.max-age`, 30 days by default.
+
+An archived Task leaves the lists of the dashboard. Its schedule and its Event triggers stop, and `Invoke` fails with `task_archived`. Its Runs stay until [retention](#retention) deletes them.
+
+A Run that waits for a worker keeps waiting. If the Task is still archived when the Run is older than `retention.max-age`, the Run fails with `task_archived`.
+
+When a worker registers the Task again, the Task comes back with its history, and its waiting Runs start. Ticks and Events from the time it was archived make no Runs.
+
 ## Handlers
 
 A handler is a function of the form `func(context.Context, In) (Out, error)`. `runcoil.HandlerFunc` adapts it:
@@ -63,6 +78,7 @@ A Run fails in one of these cases:
 - The handler panics.
 - The output cannot be encoded to JSON.
 - The Run does not start before its start deadline. `runcoil.StartDeadline(d)` sets the deadline on a Task. Without it, a Run waits for a free worker as long as it takes.
+- Its Task was [archived](#removed-tasks), and the Run waited for a worker longer than `retention.max-age`. The Run fails with the code `task_archived`.
 - An attempt runs past the [timeout](#timeouts) of its Task. The Run fails with the code `timeout`.
 
 An error that the handler returns outside any Step fails the Run at once, with no retry. To retry work, put it in a [Step](/concepts/steps/).

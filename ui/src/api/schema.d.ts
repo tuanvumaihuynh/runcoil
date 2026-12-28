@@ -618,7 +618,7 @@ export interface components {
         /** @description Why a Run or a Step failed. */
         Failure: {
             /**
-             * @description What went wrong, such as error, panic, step_failed, attempt_lost or start_deadline.
+             * @description What went wrong, such as error, panic, step_failed, attempt_lost, start_deadline or task_archived.
              * @example step_failed
              */
             code: string;
@@ -870,6 +870,18 @@ export interface components {
              * @example 2026-11-16T08:00:00Z
              */
             lastRegisteredAt: string;
+            /**
+             * Format: date-time
+             * @description When the Task was archived, because no worker declares it any more. Absent while it is not archived.
+             * @example 2026-12-28T08:00:00Z
+             */
+            archivedAt?: string;
+            /**
+             * Format: int64
+             * @description How many of the Task's Runs wait for a worker.
+             * @example 3
+             */
+            waitingRunCount: number;
         };
         /** @description A Run to create. */
         InvokeTaskRequest: {
@@ -1021,6 +1033,12 @@ export interface components {
              * @example 2026-11-16T08:00:00Z
              */
             lastRegisteredAt: string;
+            /**
+             * Format: date-time
+             * @description When the Task was archived, because no worker declares it any more. Absent while it is not archived.
+             * @example 2026-12-28T08:00:00Z
+             */
+            archivedAt?: string;
         };
         /** @description A live worker that serves a Task. */
         TaskWorker: {
@@ -1388,7 +1406,7 @@ export interface components {
                 "application/json": components["schemas"]["ErrorResponse"];
             };
         };
-        /** @description already_exists or last_server_admin: the request clashes with what exists. */
+        /** @description already_exists, last_server_admin or task_archived: the request clashes with what exists. */
         Conflict: {
             headers: {
                 [name: string]: unknown;
@@ -1690,7 +1708,7 @@ export interface components {
             };
             /**
              * List the Apps of a project
-             * @description Returns every App of the project with the ID and name of each of its Tasks, both sorted by name.
+             * @description Returns every App of the project with the ID and name of each of its Tasks, both sorted by name. Archived Tasks are left out, and so is an App with no others.
              */
             get: operations["listApps"];
             put?: never;
@@ -1710,7 +1728,7 @@ export interface components {
             };
             /**
              * List the Tasks of a project
-             * @description Returns a page of the project's Tasks, oldest first, each with its schedule, its last Run and how many live workers serve it.
+             * @description Returns a page of the project's Tasks that are not archived, or of the archived ones, oldest first, each with its schedule, its last Run and how many live workers serve it.
              */
             get: operations["listTasks"];
             put?: never;
@@ -2412,6 +2430,8 @@ export interface operations {
     listTasks: {
         parameters: {
             query?: {
+                /** @description List the archived Tasks instead of the others. */
+                archived?: boolean;
                 /** @description The most Tasks to return. */
                 pageSize?: number;
                 /** @description The nextPageToken of the previous page. Absent for the first page. */
@@ -2510,6 +2530,8 @@ export interface operations {
             403: components["responses"]["PermissionDenied"];
             /** @description not_found: the project does not exist, or the caller is not a member; task_not_found: the project has no such Task */
             404: components["responses"]["NotFound"];
+            /** @description task_archived: no worker declares the Task any more */
+            409: components["responses"]["Conflict"];
             /** @description payload_too_large: the body is larger than 1 MiB */
             413: components["responses"]["PayloadTooLarge"];
         };

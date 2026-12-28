@@ -45,7 +45,7 @@ sequenceDiagram
 
 `runcoil.Slots(n)` sets how many Runs the worker runs at one time. The default is 10, and the server accepts at most 100. The server never sends a worker more Runs than it has free slots.
 
-To run more Runs, start more processes with the same app name.
+To run more Runs, start more processes with the same app name. They must all register [the same Tasks](/concepts/tasks-and-runs/#removed-tasks).
 
 ## Lost connections
 

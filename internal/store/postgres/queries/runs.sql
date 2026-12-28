@@ -95,10 +95,10 @@ JOIN tasks t ON t.id = c.task_id;
 -- One Run of the Task with the ID @task_id, or with no @task_id the Task named by @app and
 -- @name, in the project, with @input. With no @delay it is queued at once; with one it
 -- waits in run_delayed. config keeps the Task's retry policy and timeout, and the queue
--- row its start deadline, counted from when the Run is ready. No row: the project has no
--- such Task.
+-- row its start deadline, counted from when the Run is ready. An archived Task makes
+-- no Run and returns archived. No row: the project has no such Task.
 WITH t AS (
-    SELECT id, project_id, retry_policy, timeout, start_deadline
+    SELECT id, project_id, retry_policy, timeout, start_deadline, archived_at
     FROM tasks
     WHERE project_id = @project_id::uuid
       AND CASE WHEN sqlc.narg(task_id)::uuid IS NULL
@@ -110,6 +110,7 @@ WITH t AS (
     SELECT @id::uuid, now(), t.project_id, t.id, 'invoke', 'queued', sqlc.narg(input)::bytea,
            jsonb_build_object('retry', t.retry_policy, 'timeout', t.timeout)
     FROM t
+    WHERE t.archived_at IS NULL
     RETURNING id, project_id, task_id
 ), queued AS (
     INSERT INTO run_queue (run_id, project_id, task_id, ready_at, start_deadline_at)
@@ -125,7 +126,7 @@ WITH t AS (
     WHERE sqlc.narg(delay)::interval IS NOT NULL
     RETURNING run_id
 )
-SELECT id FROM created;
+SELECT (archived_at IS NOT NULL)::boolean AS archived FROM t;
 
 -- name: RunList :many
 SELECT r.id, r.status, r.task_id, t.app AS task_app, t.name AS task_name, r.error_code,

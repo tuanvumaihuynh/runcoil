@@ -8,6 +8,7 @@ package gen
 import (
 	"context"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"uuid"
 )
 
@@ -92,4 +93,43 @@ func (q *Queries) QueueExpireStartDeadlines(ctx context.Context, db DBTX, batchS
 		return nil, err
 	}
 	return items, nil
+}
+
+const queueFailArchived = `-- name: QueueFailArchived :execrows
+WITH batch AS MATERIALIZED (
+    SELECT q.run_id
+    FROM tasks t
+    JOIN run_queue q ON q.task_id = t.id
+    JOIN runs r ON r.id = q.run_id
+    WHERE t.archived_at IS NOT NULL AND r.created_at < now() - $1::interval
+    LIMIT $2::integer
+    FOR UPDATE OF q SKIP LOCKED
+    FOR SHARE OF t SKIP LOCKED
+), failed AS (
+    DELETE FROM run_queue
+    WHERE run_id IN (SELECT run_id FROM batch)
+    RETURNING run_id
+)
+UPDATE runs
+SET status = 'failed', error_code = 'task_archived',
+    error_message = 'no worker declares the Task of the run any more', ended_at = now()
+FROM failed
+WHERE runs.id = failed.run_id
+`
+
+type QueueFailArchivedParams struct {
+	MaxAge    pgtype.Interval
+	BatchSize int32
+}
+
+// Fails at most @batch_size queued Runs of archived Tasks that were created longer than
+// @max_age ago, so they no longer keep their partition. The lock on the Task makes a
+// Register that brings it back wait, or this statement see it.
+// MATERIALIZED: picks the batch once, or a bad plan could take more than @batch_size.
+func (q *Queries) QueueFailArchived(ctx context.Context, db DBTX, arg QueueFailArchivedParams) (int64, error) {
+	result, err := db.Exec(ctx, queueFailArchived, arg.MaxAge, arg.BatchSize)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

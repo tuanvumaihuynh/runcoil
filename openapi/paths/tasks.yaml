@@ -2,7 +2,7 @@ apps:
   get:
     operationId: listApps
     summary: List the Apps of a project
-    description: Returns every App of the project with the ID and name of each of its Tasks, both sorted by name.
+    description: Returns every App of the project with the ID and name of each of its Tasks, both sorted by name. Archived Tasks are left out, and so is an App with no others.
     tags:
       - Tasks
     x-runcoil-permission: tasks:read
@@ -36,7 +36,7 @@ tasks:
   get:
     operationId: listTasks
     summary: List the Tasks of a project
-    description: Returns a page of the project's Tasks, oldest first, each with its schedule, its last Run and how many live workers serve it.
+    description: Returns a page of the project's Tasks that are not archived, or of the archived ones, oldest first, each with its schedule, its last Run and how many live workers serve it.
     tags:
       - Tasks
     x-runcoil-permission: tasks:read
@@ -49,6 +49,14 @@ tasks:
           type: string
           format: uuid
           example: 019a5b1e-7c2d-7000-8000-4b1d2c3e4f51
+      - name: archived
+        in: query
+        description: List the archived Tasks instead of the others.
+        required: false
+        schema:
+          type: boolean
+          default: false
+          example: true
       - name: pageSize
         in: query
         description: The most Tasks to return.
@@ -181,6 +189,9 @@ taskInvoke:
       "404":
         $ref: "../components/responses.yaml#/NotFound"
         description: "not_found: the project does not exist, or the caller is not a member; task_not_found: the project has no such Task"
+      "409":
+        $ref: "../components/responses.yaml#/Conflict"
+        description: "task_archived: no worker declares the Task any more"
       "413":
         $ref: "../components/responses.yaml#/PayloadTooLarge"
         description: "payload_too_large: the body is larger than 1 MiB"

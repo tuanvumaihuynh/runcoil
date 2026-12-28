@@ -213,6 +213,10 @@ func (s *Store) AttachStream(ctx context.Context, params domain.AttachStreamPara
 			}
 		}
 
+		// Both lists below are read after this call: an attempt that ends, or a cancel that
+		// commits, is in its list or finds the new stream.
+		params.Attached()
+
 		rows, err := s.queries.LeaseListNotHeld(ctx, tx, gen.LeaseListNotHeldParams{
 			WorkerID:    params.WorkerID,
 			RunIds:      runIDs,
@@ -227,10 +231,8 @@ func (s *Store) AttachStream(ctx context.Context, params domain.AttachStreamPara
 			result.NotHeld = append(result.NotHeld, domain.Lease{RunID: row.RunID, Epoch: row.LeaseEpoch})
 		}
 
-		params.Attached(result.NotHeld)
-
-		// Listed once the stream is in the map: a cancel committed earlier is in this list,
-		// and a later one finds the stream. Told twice, a cancel does nothing more.
+		// A cancel may be both in this list and sent on the stream. Told twice, it does
+		// nothing more.
 		pending, err := s.queries.LeaseListPendingCancels(ctx, tx, params.WorkerID)
 		if err != nil {
 			return fmt.Errorf("list pending cancels: %w", err)

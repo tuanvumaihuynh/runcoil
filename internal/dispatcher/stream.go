@@ -31,6 +31,9 @@ type stream struct {
 	// attach and still holds, and the ones pushed since. A worker's calls reach the server
 	// that holds its stream, so every attempt that ends passes through here.
 	held map[domain.Lease]struct{}
+	// attached is set once the attach has committed. A claim before that would be fenced,
+	// and end the stream.
+	attached bool
 }
 
 // free returns how many more attempts the worker can take.
@@ -80,34 +83,29 @@ func (s *Service) Listen(
 		ended:    make(chan struct{}),
 		held:     make(map[domain.Lease]struct{}, len(running)),
 	}
+	for _, l := range running {
+		st.held[l] = struct{}{}
+	}
 
 	// The stream goes in the map while the worker row is locked, so the map follows the
-	// order of the row lock: a slower, older Listen cannot replace a newer one.
-	free := 0
+	// order of the row lock: a slower, older Listen cannot replace a newer one. It goes in
+	// holding every reported attempt, before the store lists the ones not held: release
+	// frees the slot of an attempt that ends from then on, and the list has the others.
 	attached, err := s.workerStore.AttachStream(ctx, domain.AttachStreamParams{
 		WorkerID:     worker.ID,
 		DispatcherID: s.id,
 		StreamID:     streamID,
 		Running:      running,
 		MaxLost:      s.cfg.MaxLostAttempts,
-		Attached: func(notHeld []domain.Lease) {
-			for _, l := range running {
-				st.held[l] = struct{}{}
-			}
-
-			for _, l := range notHeld {
-				delete(st.held, l)
-			}
-
-			free = st.free()
-			s.put(st)
-		},
+		Attached:     func() { s.put(st) },
 	})
 	if err != nil {
 		s.drop(worker.ID, streamID)
 		return attachError(err)
 	}
 	defer s.drop(worker.ID, streamID)
+
+	free := s.finishAttach(st, attached.NotHeld)
 
 	s.logger.InfoContext(ctx, "stream attached",
 		slog.String("worker_id", worker.ID.String()),
@@ -192,6 +190,20 @@ func (s *Service) put(st *stream) {
 	s.streams[st.workerID] = st
 }
 
+// finishAttach gives back the slots of the reported attempts the worker no longer holds,
+// opens the stream to claims, and returns how many slots are free.
+func (s *Service) finishAttach(st *stream, notHeld []domain.Lease) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for _, l := range notHeld {
+		delete(st.held, l)
+	}
+	st.attached = true
+
+	return st.free()
+}
+
 // drop removes the worker's stream if it is still streamID, so an old stream that ends
 // late never removes a newer one.
 func (s *Service) drop(workerID, streamID uuid.UUID) {
@@ -221,14 +233,14 @@ func (s *Service) endLocked(st *stream) {
 	close(st.ended)
 }
 
-// claimable returns the streams with free slots.
+// claimable returns the attached streams with free slots.
 func (s *Service) claimable() []claimTarget {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	targets := make([]claimTarget, 0, len(s.streams))
 	for _, st := range s.streams {
-		if free := st.free(); free > 0 {
+		if free := st.free(); st.attached && free > 0 {
 			targets = append(targets, claimTarget{
 				workerID: st.workerID,
 				streamID: st.id,

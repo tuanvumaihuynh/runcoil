@@ -164,15 +164,16 @@ type WorkerRecord struct {
 
 // AttachStreamParams moves a worker to a new stream. Running is what the worker reports
 // it is running. The leases it does not report count as lost, and a Run lost more than
-// MaxLost times fails. Attached gets the reported attempts the worker no longer holds
-// while the worker row is still locked, before the commit.
+// MaxLost times fails. Attached is called once, while the worker row is locked and before
+// NotHeld and TimedOut are listed, so they have every attempt that ended or was cancelled
+// before the call.
 type AttachStreamParams struct {
 	WorkerID     uuid.UUID
 	DispatcherID uuid.UUID
 	StreamID     uuid.UUID
 	Running      []Lease
 	MaxLost      int
-	Attached     func(notHeld []Lease)
+	Attached     func()
 }
 
 // AttachStreamResult is what a new stream changed. NotHeld are the reported attempts the

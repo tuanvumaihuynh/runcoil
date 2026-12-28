@@ -22,12 +22,23 @@ type streamStore struct {
 	notHeld  []domain.Lease
 	timedOut []domain.Lease
 	maxLost  int
+	// attached runs once the stream is in the map, before the attach returns.
+	attached func()
+	err      error
 	claim    func(domain.ClaimRunsParams) ([]domain.Assign, error)
 }
 
 func (f *streamStore) AttachStream(_ context.Context, params domain.AttachStreamParams) (domain.AttachStreamResult, error) {
 	f.maxLost = params.MaxLost
-	params.Attached(f.notHeld)
+	params.Attached()
+
+	if f.attached != nil {
+		f.attached()
+	}
+
+	if f.err != nil {
+		return domain.AttachStreamResult{}, f.err
+	}
 
 	return domain.AttachStreamResult{NotHeld: f.notHeld, TimedOut: f.timedOut}, nil
 }
@@ -52,6 +63,7 @@ func newStream(workerID uuid.UUID, slots, free, buffer int) *stream {
 		out:      make(chan streamMessage, buffer),
 		ended:    make(chan struct{}),
 		held:     map[domain.Lease]struct{}{},
+		attached: true,
 	}
 	for range slots - free {
 		st.held[assign().Lease] = struct{}{}
@@ -212,10 +224,25 @@ func TestClaimAllPushesTheAssigns(t *testing.T) {
 }
 
 func TestListen(t *testing.T) {
-	held, lost := domain.Lease{RunID: uuid.New(), Epoch: 1}, domain.Lease{RunID: uuid.New(), Epoch: 2}
+	held, lost, ended := assign().Lease, assign().Lease, assign().Lease
 	store := &streamStore{notHeld: []domain.Lease{lost}, timedOut: []domain.Lease{held}}
 	s := newStreamService(t, store)
 	worker := domain.Worker{ID: uuid.New(), Slots: 3}
+
+	freeInAttach, freeAfterRelease := -1, -1
+	var claimableInAttach []claimTarget
+	freeSlots := func() int {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+
+		return s.streams[worker.ID].free()
+	}
+	store.attached = func() {
+		freeInAttach = freeSlots()
+		s.release(worker.ID, ended)
+		freeAfterRelease = freeSlots()
+		claimableInAttach = s.claimable()
+	}
 
 	var (
 		mu   sync.Mutex
@@ -230,14 +257,13 @@ func TestListen(t *testing.T) {
 	}
 
 	done := make(chan error, 1)
-	go func() { done <- s.Listen(context.Background(), worker, []domain.Lease{held, lost}, send) }()
+	go func() { done <- s.Listen(context.Background(), worker, []domain.Lease{held, lost, ended}, send) }()
 
 	require.Eventually(t, func() bool {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		_, ok := s.streams[worker.ID]
+		mu.Lock()
+		defer mu.Unlock()
 
-		return ok
+		return len(sent) == 2
 	}, 5*time.Second, 10*time.Millisecond)
 
 	s.mu.Lock()
@@ -246,6 +272,10 @@ func TestListen(t *testing.T) {
 	_, holdsHeld := st.held[held]
 	s.mu.Unlock()
 
+	assert.Equal(t, 0, freeInAttach, "every reported attempt takes a slot until it is known not to be held")
+	assert.Equal(t, 1, freeAfterRelease, "an attempt that ends during the attach frees its slot")
+	assert.Empty(t, claimableInAttach, "a claim before the attach commits would be fenced")
+	assert.Len(t, s.claimable(), 1)
 	assert.Equal(t, 2, free, "the held attempt takes a slot, the lost one does not")
 	assert.True(t, holdsHeld)
 	assert.Equal(t, 5, store.maxLost, "unknown leases count toward the lost cap")
@@ -264,6 +294,24 @@ func TestListen(t *testing.T) {
 	require.Len(t, sent, 2)
 	assert.Equal(t, &lost, sent[0].LeaseLost)
 	assert.Equal(t, &held, sent[1].TimedOut, "a pending timeout cancel is told again")
+}
+
+func TestListenDropsOnlyItsOwnStreamWhenTheAttachFails(t *testing.T) {
+	store := &streamStore{err: errors.New("commit transaction: timeout")}
+	s := newStreamService(t, store)
+	worker := domain.Worker{ID: uuid.New(), Slots: 1}
+	send := func(streamMessage) error { return nil }
+
+	err := s.Listen(context.Background(), worker, nil, send)
+	require.ErrorIs(t, err, store.err)
+	assert.NotContains(t, s.streams, worker.ID)
+
+	newer := newStream(worker.ID, 1, 1, 1)
+	store.attached = func() { s.put(newer) }
+
+	err = s.Listen(context.Background(), worker, nil, send)
+	require.ErrorIs(t, err, store.err)
+	assert.Same(t, newer, s.streams[worker.ID])
 }
 
 func TestSendCancels(t *testing.T) {

@@ -53,6 +53,7 @@ func TestIntegrationDeleteEndedSessions(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 2, n)
 	assert.Equal(t, 1, f.count(`SELECT count(*) FROM sessions`))
+	assert.Equal(t, 1, f.count(`SELECT count(*) FROM sessions WHERE token_hash = $1`, []byte{2}))
 }
 
 func TestIntegrationDeleteEndedSessionsKeepsOneBeingRefreshed(t *testing.T) {
@@ -72,16 +73,13 @@ func TestIntegrationDeleteEndedSessionsKeepsOneBeingRefreshed(t *testing.T) {
 	_, err = tx.Exec(ctx, `UPDATE sessions SET last_seen_at = now()`)
 	require.NoError(t, err)
 
-	done := make(chan error, 1)
-	go func() {
-		_, err := f.store.DeleteEndedSessions(ctx, time.Hour, 10)
-		done <- err
-	}()
+	deleteCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
 
-	// Long enough for the delete to reach the locked row before the refresh commits.
-	time.Sleep(200 * time.Millisecond)
+	n, err := f.store.DeleteEndedSessions(deleteCtx, time.Hour, 10)
+	require.NoError(t, err, "the delete does not wait for the refresh")
+	assert.Zero(t, n)
 	require.NoError(t, tx.Commit(ctx))
-	require.NoError(t, <-done)
 
 	assert.Equal(t, 1, f.count(`SELECT count(*) FROM sessions`))
 }

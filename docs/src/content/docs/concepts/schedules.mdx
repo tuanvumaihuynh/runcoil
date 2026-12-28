@@ -27,7 +27,7 @@ worker.NewTask("sync", runcoil.HandlerFunc(sync),
 
 A Task has at most one schedule. A Task that needs two cadences is two Tasks on the same handler. A list such as `0 2,14 * * *` covers several times of one day.
 
-A scheduled Run has no input, so the handler gets the zero value of its input type. The Run takes the [retry policy](/concepts/retries/) and the start deadline of its Task.
+A scheduled Run has no input, so the handler gets the zero value of its input type. The Run takes the [retry policy](/concepts/retries/) and the start deadline of its Task. Without a start deadline, it gets [a default one](#no-free-worker).
 
 ## Overlaps
 
@@ -37,9 +37,9 @@ Skipping reads only the last Run of the schedule. It is not a lock on the Task: 
 
 ## No free worker
 
-A scheduled Run waits for a worker as long as it takes. Meanwhile the schedule skips its ticks, and the Run starts when a worker comes back, however late. With `runcoil.AllowOverlap()`, each tick adds a Run to the queue instead.
+A scheduled Run that no worker starts fails with `start_deadline`. By default, its deadline is the next tick of the schedule, or 1 minute after its own tick when the next one comes sooner. With no worker connected, a schedule therefore makes a new Run after each failed one, until a worker comes back.
 
-To bound the wait, set `runcoil.StartDeadline(d)` on the Task. A Run that has not started within `d` fails, and the next tick can make a new one.
+To set another deadline, use `runcoil.StartDeadline(d)` on the Task. When `d` is longer than the time between ticks, the schedule skips its ticks while the Run waits. With `runcoil.AllowOverlap()`, each tick adds a Run to the queue instead.
 
 ## Server downtime
 

@@ -174,7 +174,7 @@ func Retry(p retry.Policy) TaskOption {
 // StartDeadline fails a Run of the Task that has not started within d of becoming ready,
 // for example because no worker was free. d must be greater than 0. It applies to the
 // first start only, not to retries. Without it a Run waits for a worker as long as it
-// takes.
+// takes, except a scheduled Run: see Cron.
 func StartDeadline(d time.Duration) TaskOption {
 	return func(c *taskCfg) { c.startDeadline = &d }
 }
@@ -206,8 +206,8 @@ type CronOption func(*schedule)
 // input: the handler gets the zero value of its input type.
 //
 // A tick makes no Run while the schedule's last Run has not ended; AllowOverlap changes
-// that. A scheduled Run waits for a worker as long as it takes unless the Task sets
-// StartDeadline, and a schedule that skips overlaps skips its ticks meanwhile.
+// that. A scheduled Run of a Task without StartDeadline fails if no worker starts it by
+// the next tick, or within a minute of its own tick when the next one comes sooner.
 //
 // A Task has at most one schedule. A Task that needs two cadences is two Tasks on the
 // same handler. After the server was down, a schedule fires once for the ticks it missed.

@@ -2,6 +2,7 @@ package inprocess
 
 import (
 	"context"
+	"slices"
 	"sync"
 
 	"github.com/runcoil/runcoil/internal/pubsub"
@@ -32,7 +33,7 @@ func (p *PubSub) Publish(_ context.Context, topic pubsub.Topic) error {
 	return nil
 }
 
-func (p *PubSub) Subscribe(topic pubsub.Topic) <-chan struct{} {
+func (p *PubSub) Subscribe(ctx context.Context, topic pubsub.Topic) (<-chan struct{}, error) {
 	ch := make(chan struct{}, 1)
 	ch <- struct{}{}
 
@@ -41,5 +42,12 @@ func (p *PubSub) Subscribe(topic pubsub.Topic) <-chan struct{} {
 
 	p.subscribers[topic] = append(p.subscribers[topic], ch)
 
-	return ch
+	context.AfterFunc(ctx, func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+
+		p.subscribers[topic] = slices.DeleteFunc(p.subscribers[topic], func(c chan struct{}) bool { return c == ch })
+	})
+
+	return ch, nil
 }

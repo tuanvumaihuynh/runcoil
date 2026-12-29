@@ -168,9 +168,8 @@ type Service struct {
 	taskStore      store.TaskStore
 	sessionStore   store.SessionStore
 	partitionStore store.PartitionStore
+	pubsub         pubsub.PubSub
 	canceller      Canceller
-
-	sent <-chan struct{}
 
 	running  atomic.Bool
 	stopped  chan struct{}
@@ -200,8 +199,8 @@ func New(
 		taskStore:      taskStore,
 		sessionStore:   sessionStore,
 		partitionStore: partitionStore,
+		pubsub:         ps,
 		canceller:      canceller,
-		sent:           ps.Subscribe(pubsub.TopicEventInbox),
 		stopped:        make(chan struct{}),
 	}
 }
@@ -259,6 +258,14 @@ func (s *Service) createPartitions(ctx context.Context) error {
 // Run does each job on its own ticker until Stop is called or ctx ends. Each job runs one
 // batch at a time, so a backlog in one job never holds up the others.
 func (s *Service) Run(ctx context.Context) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	sent, err := s.pubsub.Subscribe(ctx, pubsub.TopicEventInbox)
+	if err != nil {
+		return fmt.Errorf("subscribe to the event inbox: %w", err)
+	}
+
 	s.startedAt = time.Now()
 	s.running.Store(true)
 	defer s.running.Store(false)
@@ -315,7 +322,7 @@ func (s *Service) Run(ctx context.Context) error {
 		case <-events.C:
 			s.processEvents(ctx)
 			s.expireWaits(ctx)
-		case <-s.sent:
+		case <-sent:
 			s.processEvents(ctx)
 		case <-staleTasks.C:
 			s.archiveStaleTasks(ctx)

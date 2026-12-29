@@ -125,6 +125,7 @@ type Service struct {
 	workerStore store.WorkerStore
 	runStore    store.RunStore
 	apiKeyStore store.APIKeyStore
+	pubsub      pubsub.PubSub
 
 	apiKeyService services.APIKeyService
 	runService    services.RunService
@@ -143,8 +144,7 @@ type Service struct {
 	keyUsesMu sync.Mutex
 	keyUses   map[uuid.UUID]time.Time
 
-	queued <-chan struct{}
-	freed  chan struct{}
+	freed chan struct{}
 
 	serving  atomic.Bool
 	stopped  chan struct{}
@@ -169,6 +169,7 @@ func New(
 		workerStore:   workerStore,
 		runStore:      runStore,
 		apiKeyStore:   apiKeyStore,
+		pubsub:        ps,
 		apiKeyService: apiKeyService,
 		runService:    runService,
 		eventService:  eventService,
@@ -176,7 +177,6 @@ func New(
 		streams:       make(map[uuid.UUID]*stream),
 		beats:         make(map[uuid.UUID]time.Time),
 		keyUses:       make(map[uuid.UUID]time.Time),
-		queued:        ps.Subscribe(pubsub.TopicRunQueue),
 		freed:         make(chan struct{}, 1),
 		stopped:       make(chan struct{}),
 	}
@@ -241,6 +241,14 @@ func (s *Service) serve(ctx context.Context, listener net.Listener) error {
 
 // loop claims, flushes and beats until Stop is called, ctx ends or the server fails.
 func (s *Service) loop(ctx context.Context, served <-chan error) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	queued, err := s.pubsub.Subscribe(ctx, pubsub.TopicRunQueue)
+	if err != nil {
+		return fmt.Errorf("subscribe to the run queue: %w", err)
+	}
+
 	claim := time.NewTicker(s.cfg.ClaimInterval)
 	defer claim.Stop()
 
@@ -260,7 +268,7 @@ func (s *Service) loop(ctx context.Context, served <-chan error) error {
 			return fmt.Errorf("serve http: %w", err)
 		case <-claim.C:
 			s.claimAll(ctx)
-		case <-s.queued:
+		case <-queued:
 			s.claimAll(ctx)
 		case <-s.freed:
 			s.claimAll(ctx)

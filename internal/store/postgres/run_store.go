@@ -10,6 +10,7 @@ import (
 	"uuid"
 
 	"github.com/runcoil/runcoil/internal/domain"
+	"github.com/runcoil/runcoil/internal/pubsub"
 	"github.com/runcoil/runcoil/internal/store"
 	"github.com/runcoil/runcoil/internal/store/postgres/gen"
 )
@@ -294,7 +295,7 @@ func (s *Store) PromoteDueDelayed(ctx context.Context, batchSize int) (int, erro
 	}
 
 	if len(ids) > 0 {
-		s.notifier.Notify(store.TopicRunQueue)
+		s.pubsub.Publish(pubsub.TopicRunQueue)
 	}
 
 	return len(ids), nil
@@ -399,7 +400,7 @@ func (s *Store) FireDueSchedules(ctx context.Context, batchSize int) (domain.Sch
 	}
 
 	if ticks.Fired > 0 {
-		s.notifier.Notify(store.TopicRunQueue)
+		s.pubsub.Publish(pubsub.TopicRunQueue)
 	}
 
 	return ticks, nil
@@ -621,7 +622,7 @@ func (s *Store) InvokeTask(ctx context.Context, params store.InvokeTaskParams) (
 	}
 
 	if created && params.Delay == nil {
-		s.notifier.Notify(store.TopicRunQueue)
+		s.pubsub.Publish(pubsub.TopicRunQueue)
 	}
 
 	return runID, nil

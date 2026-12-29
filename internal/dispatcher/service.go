@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/runcoil/runcoil/internal/domain"
+	"github.com/runcoil/runcoil/internal/pubsub"
 	"github.com/runcoil/runcoil/internal/services"
 	"github.com/runcoil/runcoil/internal/store"
 )
@@ -157,7 +158,7 @@ func New(
 	workerStore store.WorkerStore,
 	runStore store.RunStore,
 	apiKeyStore store.APIKeyStore,
-	notifier store.Notifier,
+	ps pubsub.PubSub,
 	apiKeyService services.APIKeyService,
 	runService services.RunService,
 	eventService services.EventService,
@@ -175,7 +176,7 @@ func New(
 		streams:       make(map[uuid.UUID]*stream),
 		beats:         make(map[uuid.UUID]time.Time),
 		keyUses:       make(map[uuid.UUID]time.Time),
-		queued:        notifier.Subscribe(store.TopicRunQueue),
+		queued:        ps.Subscribe(pubsub.TopicRunQueue),
 		freed:         make(chan struct{}, 1),
 		stopped:       make(chan struct{}),
 	}

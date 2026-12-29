@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/runcoil/runcoil/internal/domain"
+	"github.com/runcoil/runcoil/internal/pubsub"
 	"github.com/runcoil/runcoil/internal/store"
 )
 
@@ -188,7 +189,7 @@ func New(
 	taskStore store.TaskStore,
 	sessionStore store.SessionStore,
 	partitionStore store.PartitionStore,
-	notifier store.Notifier,
+	ps pubsub.PubSub,
 	canceller Canceller,
 ) *Service {
 	return &Service{
@@ -200,7 +201,7 @@ func New(
 		sessionStore:   sessionStore,
 		partitionStore: partitionStore,
 		canceller:      canceller,
-		sent:           notifier.Subscribe(store.TopicEventInbox),
+		sent:           ps.Subscribe(pubsub.TopicEventInbox),
 		stopped:        make(chan struct{}),
 	}
 }

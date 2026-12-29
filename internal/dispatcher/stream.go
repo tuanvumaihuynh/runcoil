@@ -350,7 +350,6 @@ func (s *Service) release(workerID uuid.UUID, lease domain.Lease) {
 	}
 }
 
-// wakeClaim makes the loop claim again soon, because a slot is free. It never blocks.
 func (s *Service) wakeClaim() {
 	select {
 	case s.freed <- struct{}{}:

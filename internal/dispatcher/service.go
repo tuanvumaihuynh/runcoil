@@ -143,8 +143,8 @@ type Service struct {
 	keyUsesMu sync.Mutex
 	keyUses   map[uuid.UUID]time.Time
 
-	queued <-chan struct{} // Receives when a Run may wait in the queue.
-	freed  chan struct{}   // Receives when a stream has a free slot it had not before.
+	queued <-chan struct{}
+	freed  chan struct{}
 
 	serving  atomic.Bool
 	stopped  chan struct{}
@@ -302,10 +302,9 @@ func (s *Service) isStopping() bool {
 	}
 }
 
-// claimAll claims queued Runs for every stream with free slots and pushes them. A claim that
-// leaves slots free found no more Runs of its Tasks, so the streams after it with no other
-// Task are skipped: a wake-up costs one claim, not one per idle worker. A Run whose row
-// another transaction held then waits for the next claim.
+// claimAll claims queued Runs for every stream with free slots and pushes them. A claim
+// that leaves slots free found no more Runs, so later streams with only those Tasks are
+// skipped.
 func (s *Service) claimAll(ctx context.Context) {
 	empty := make(map[uuid.UUID]struct{})
 	isEmpty := func(taskID uuid.UUID) bool {

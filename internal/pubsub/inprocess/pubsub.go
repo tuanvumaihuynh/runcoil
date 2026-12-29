@@ -8,7 +8,6 @@ import (
 
 var _ pubsub.PubSub = (*PubSub)(nil)
 
-// PubSub wakes the loops of its own process.
 type PubSub struct {
 	mu          sync.RWMutex
 	subscribers map[pubsub.Topic][]chan struct{}

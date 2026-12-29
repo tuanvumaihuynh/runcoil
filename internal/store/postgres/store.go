@@ -5,8 +5,7 @@ import (
 	"github.com/runcoil/runcoil/internal/store/postgres/gen"
 )
 
-// Store keeps the tables of every subject on db. A method that queues a Run or stores an
-// Event publishes to pubsub after its commit.
+// Store keeps the tables of every subject on db.
 type Store struct {
 	db      DB
 	queries gen.Queries

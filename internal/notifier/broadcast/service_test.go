@@ -26,6 +26,8 @@ type fakeBroadcaster struct {
 	sendDelay time.Duration
 	listenErr error
 	lose      chan error
+	// drop ends every Listen as soon as it is ready.
+	drop bool
 
 	mu      sync.Mutex
 	sends   []sent
@@ -37,6 +39,10 @@ func newFakeBroadcaster() *fakeBroadcaster {
 }
 
 func (f *fakeBroadcaster) Broadcast(ctx context.Context, sender string, topics []notifier.Topic) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	f.mu.Lock()
 	f.sends = append(f.sends, sent{at: time.Now(), sender: sender, topics: slices.Sorted(slices.Values(topics))})
 	f.mu.Unlock()
@@ -59,6 +65,9 @@ func (f *fakeBroadcaster) Listen(ctx context.Context, params notifier.ListenPara
 	}
 
 	params.Ready()
+	if f.drop {
+		return errors.New("dropped")
+	}
 
 	select {
 	case err := <-f.lose:
@@ -188,6 +197,33 @@ func TestStopSendsWhatIsPending(t *testing.T) {
 	})
 }
 
+func TestStopSendsAtMostOnceMore(t *testing.T) {
+	for range 50 {
+		synctest.Test(t, func(t *testing.T) {
+			f := newFakeBroadcaster()
+			f.sendDelay = time.Hour
+			s := New(slog.New(slog.DiscardHandler), f)
+			done := make(chan error, 1)
+			go func() { done <- s.Run(t.Context()) }()
+
+			require.NoError(t, s.Notify(t.Context(), notifier.TopicRunQueue))
+			synctest.Wait()
+			s.Stop()
+
+			ended := false
+			for range 10 {
+				require.NoError(t, s.Notify(t.Context(), notifier.TopicRunQueue))
+				time.Sleep(sendTimeout / 2)
+				synctest.Wait()
+				ended = ended || len(done) == 1
+			}
+
+			require.True(t, ended)
+			assert.LessOrEqual(t, len(f.sent()), 2)
+		})
+	}
+}
+
 func TestReceiveWakesOnlyForOtherServers(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newFakeBroadcaster()
@@ -245,16 +281,38 @@ func TestListenAgainAfterALostConnection(t *testing.T) {
 }
 
 func TestListenBacksOff(t *testing.T) {
+	tests := map[string]*fakeBroadcaster{
+		"no connection":           {listenErr: errors.New("refused")},
+		"connection lost at once": {drop: true},
+	}
+	for name, f := range tests {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := run(t, f)
+				subscribe(t, s, notifier.TopicRunQueue)
+
+				time.Sleep(time.Minute)
+				synctest.Wait()
+
+				assert.Greater(t, len(f.listened()), 10)
+				assert.Less(t, len(f.listened()), 40)
+			})
+		})
+	}
+}
+
+func TestListenBacksOffAnewAfterALongConnection(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newFakeBroadcaster()
-		f.listenErr = errors.New("refused")
 		s := run(t, f)
 		subscribe(t, s, notifier.TopicRunQueue)
 
-		time.Sleep(time.Minute)
-		synctest.Wait()
-
-		assert.Greater(t, len(f.listened()), 10)
-		assert.Less(t, len(f.listened()), 40)
+		for i := range 10 {
+			time.Sleep(maxReconnectDelay)
+			f.lose <- errors.New("lost")
+			time.Sleep(2 * firstReconnectDelay)
+			synctest.Wait()
+			assert.Len(t, f.listened(), i+2)
+		}
 	})
 }

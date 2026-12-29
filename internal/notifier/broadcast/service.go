@@ -118,17 +118,25 @@ func (s *Service) Stop() {
 	s.stopOnce.Do(func() { close(s.stopped) })
 }
 
+func (s *Service) isStopping() bool {
+	select {
+	case <-s.stopped:
+		return true
+	default:
+		return false
+	}
+}
+
 func (s *Service) send(ctx context.Context) {
 	failing := false
 	for {
-		stopping := false
 		select {
 		case <-s.wake:
 		case <-s.stopped:
-			stopping = true
 		case <-ctx.Done():
-			stopping = true
 		}
+
+		stopping := s.isStopping() || ctx.Err() != nil
 
 		err := s.sendPending(ctx)
 		if err != nil && !failing {
@@ -178,11 +186,12 @@ func (s *Service) listen(ctx context.Context) {
 			continue
 		}
 
+		var readyAt time.Time
 		err := s.broadcaster.Listen(listenCtx, notifier.ListenParams{
 			Topics: topics,
 			Ready: func() {
 				s.logger.InfoContext(ctx, "listening to the other servers", slog.Any("topics", topics))
-				delay = firstReconnectDelay
+				readyAt = time.Now()
 				down = false
 
 				for _, topic := range topics {
@@ -202,6 +211,10 @@ func (s *Service) listen(ctx context.Context) {
 		if !down {
 			s.logger.WarnContext(ctx, "not listening to the other servers, their new work is found by looking", slog.Any("error", err))
 			down = true
+		}
+
+		if !readyAt.IsZero() && time.Since(readyAt) >= maxReconnectDelay {
+			delay = firstReconnectDelay
 		}
 
 		select {

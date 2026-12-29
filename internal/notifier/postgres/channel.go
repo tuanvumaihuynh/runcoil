@@ -9,7 +9,6 @@ import (
 	"uuid"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/runcoil/runcoil/internal/notifier"
 )
@@ -24,45 +23,42 @@ const (
 	pingAfter = 15 * time.Second
 )
 
-var _ notifier.Broadcaster = (*Broadcaster)(nil)
-
-// Broadcaster sends signals with NOTIFY, on a channel for each topic whose payload is the
-// sender.
-type Broadcaster struct {
-	pool *pgxpool.Pool
+type listenParams struct {
+	topics []notifier.Topic
+	// ready is called once signals of every topic arrive. Earlier ones may be lost.
+	ready func()
+	// receive must not block.
+	receive func(sender string, topic notifier.Topic)
 }
 
-func NewBroadcaster(pool *pgxpool.Pool) *Broadcaster {
-	return &Broadcaster{pool: pool}
-}
-
-func (b *Broadcaster) Broadcast(ctx context.Context, sender string, topics []notifier.Topic) error {
+func (n *Notifier) notifyChannels(ctx context.Context, sender string, topics []notifier.Topic) error {
 	channels := make([]string, len(topics))
 	for i, topic := range topics {
 		channels[i] = channelPrefix + string(topic)
 	}
 
-	if _, err := b.pool.Exec(ctx, `SELECT pg_notify(c, $1) FROM unnest($2::text[]) AS c`, sender, channels); err != nil {
+	if _, err := n.pool.Exec(ctx, `SELECT pg_notify(c, $1) FROM unnest($2::text[]) AS c`, sender, channels); err != nil {
 		return fmt.Errorf("notify: %w", err)
 	}
 
 	return nil
 }
 
-// Listen uses a connection outside the pool.
-func (b *Broadcaster) Listen(ctx context.Context, params notifier.ListenParams) error {
-	conn, err := b.connect(ctx, params.Topics)
+// listenToChannels receives until ctx ends or its connection, which is outside the pool, is
+// lost. It does not reconnect.
+func (n *Notifier) listenToChannels(ctx context.Context, params listenParams) error {
+	conn, err := n.connectToChannels(ctx, params.topics)
 	if err != nil {
 		return err
 	}
 	defer closeConn(ctx, conn)
 
-	params.Ready()
+	params.ready()
 
 	for {
-		n, err := waitForNotification(ctx, conn, pingAfter)
+		signal, err := waitForNotification(ctx, conn, pingAfter)
 		if err == nil {
-			params.Receive(n.sender, n.topic)
+			params.receive(signal.sender, signal.topic)
 			continue
 		}
 
@@ -76,16 +72,16 @@ func (b *Broadcaster) Listen(ctx context.Context, params notifier.ListenParams) 
 	}
 }
 
-func (b *Broadcaster) connect(ctx context.Context, topics []notifier.Topic) (*pgx.Conn, error) {
+func (n *Notifier) connectToChannels(ctx context.Context, topics []notifier.Topic) (*pgx.Conn, error) {
 	setupCtx, cancel := context.WithTimeout(ctx, connectTimeout)
 	defer cancel()
 
-	conn, err := pgx.ConnectConfig(setupCtx, b.pool.Config().ConnConfig)
+	conn, err := pgx.ConnectConfig(setupCtx, n.pool.Config().ConnConfig)
 	if err != nil {
 		return nil, fmt.Errorf("connect: %w", err)
 	}
 
-	if err := b.listen(setupCtx, conn, topics); err != nil {
+	if err := n.startListening(setupCtx, conn, topics); err != nil {
 		closeConn(ctx, conn)
 		return nil, err
 	}
@@ -93,9 +89,9 @@ func (b *Broadcaster) connect(ctx context.Context, topics []notifier.Topic) (*pg
 	return conn, nil
 }
 
-// listen returns once conn has heard a signal sent through the pool. A connection pooler in
-// transaction mode accepts LISTEN and then delivers nothing.
-func (b *Broadcaster) listen(ctx context.Context, conn *pgx.Conn, topics []notifier.Topic) error {
+// startListening returns once conn has heard a signal sent through the pool. A connection
+// pooler in transaction mode accepts LISTEN and then delivers nothing.
+func (n *Notifier) startListening(ctx context.Context, conn *pgx.Conn, topics []notifier.Topic) error {
 	for _, topic := range topics {
 		if _, err := conn.Exec(ctx, "LISTEN "+pgx.Identifier{channelPrefix + string(topic)}.Sanitize()); err != nil {
 			return fmt.Errorf("listen to %s: %w", topic, err)
@@ -103,17 +99,17 @@ func (b *Broadcaster) listen(ctx context.Context, conn *pgx.Conn, topics []notif
 	}
 
 	probe := uuid.NewV7().String()
-	if err := b.Broadcast(ctx, probe, topics[:1]); err != nil {
+	if err := n.notifyChannels(ctx, probe, topics[:1]); err != nil {
 		return fmt.Errorf("send a signal to itself: %w", err)
 	}
 
 	for {
-		n, err := waitForNotification(ctx, conn, connectTimeout)
+		signal, err := waitForNotification(ctx, conn, connectTimeout)
 		if err != nil {
 			return fmt.Errorf("hear its own signal, which needs a direct connection or session pooling: %w", err)
 		}
 
-		if n.sender == probe {
+		if signal.sender == probe {
 			return nil
 		}
 	}

@@ -1,4 +1,4 @@
-package broadcast
+package postgres
 
 import (
 	"context"
@@ -18,33 +18,32 @@ import (
 
 type sent struct {
 	at     time.Time
-	sender string
 	topics []notifier.Topic
 }
 
-type fakeBroadcaster struct {
+type fakeChannels struct {
 	sendDelay time.Duration
 	listenErr error
 	lose      chan error
-	// drop ends every Listen as soon as it is ready.
+	// drop ends every listen as soon as it is ready.
 	drop bool
 
 	mu      sync.Mutex
 	sends   []sent
-	listens []notifier.ListenParams
+	listens []listenParams
 }
 
-func newFakeBroadcaster() *fakeBroadcaster {
-	return &fakeBroadcaster{lose: make(chan error)}
+func newFakeChannels() *fakeChannels {
+	return &fakeChannels{lose: make(chan error)}
 }
 
-func (f *fakeBroadcaster) Broadcast(ctx context.Context, sender string, topics []notifier.Topic) error {
+func (f *fakeChannels) notify(ctx context.Context, topics []notifier.Topic) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 
 	f.mu.Lock()
-	f.sends = append(f.sends, sent{at: time.Now(), sender: sender, topics: slices.Sorted(slices.Values(topics))})
+	f.sends = append(f.sends, sent{at: time.Now(), topics: slices.Sorted(slices.Values(topics))})
 	f.mu.Unlock()
 
 	select {
@@ -55,7 +54,7 @@ func (f *fakeBroadcaster) Broadcast(ctx context.Context, sender string, topics [
 	}
 }
 
-func (f *fakeBroadcaster) Listen(ctx context.Context, params notifier.ListenParams) error {
+func (f *fakeChannels) listen(ctx context.Context, params listenParams) error {
 	f.mu.Lock()
 	f.listens = append(f.listens, params)
 	f.mu.Unlock()
@@ -64,7 +63,7 @@ func (f *fakeBroadcaster) Listen(ctx context.Context, params notifier.ListenPara
 		return f.listenErr
 	}
 
-	params.Ready()
+	params.ready()
 	if f.drop {
 		return errors.New("dropped")
 	}
@@ -77,39 +76,47 @@ func (f *fakeBroadcaster) Listen(ctx context.Context, params notifier.ListenPara
 	}
 }
 
-func (f *fakeBroadcaster) sent() []sent {
+func (f *fakeChannels) sent() []sent {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
 	return slices.Clone(f.sends)
 }
 
-func (f *fakeBroadcaster) listened() []notifier.ListenParams {
+func (f *fakeChannels) listened() []listenParams {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
 	return slices.Clone(f.listens)
 }
 
-func run(t *testing.T, f *fakeBroadcaster) *Service {
+func newTestNotifier(f *fakeChannels) *Notifier {
+	n := NewNotifier(slog.New(slog.DiscardHandler), nil)
+	n.notifyOthers = f.notify
+	n.listenToOthers = f.listen
+
+	return n
+}
+
+func run(t *testing.T, f *fakeChannels) *Notifier {
 	t.Helper()
 
-	s := New(slog.New(slog.DiscardHandler), f)
+	n := newTestNotifier(f)
 	done := make(chan error, 1)
-	go func() { done <- s.Run(context.WithoutCancel(t.Context())) }()
+	go func() { done <- n.Run(context.WithoutCancel(t.Context())) }()
 	t.Cleanup(func() {
-		s.Stop()
+		n.Stop()
 		require.NoError(t, <-done)
 	})
 	synctest.Wait()
 
-	return s
+	return n
 }
 
-func subscribe(t *testing.T, s *Service, topic notifier.Topic) <-chan struct{} {
+func subscribe(t *testing.T, n *Notifier, topic notifier.Topic) <-chan struct{} {
 	t.Helper()
 
-	ch, err := s.Subscribe(t.Context(), topic)
+	ch, err := n.Subscribe(t.Context(), topic)
 	require.NoError(t, err)
 	synctest.Wait()
 	received(ch)
@@ -128,36 +135,36 @@ func received(ch <-chan struct{}) bool {
 
 func TestNotifyMergesTheSignalsOfOneInterval(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		f := newFakeBroadcaster()
-		s := run(t, f)
+		f := newFakeChannels()
+		n := run(t, f)
 		start := time.Now()
 
-		require.NoError(t, s.Notify(t.Context(), notifier.TopicRunQueue))
+		require.NoError(t, n.Notify(t.Context(), notifier.TopicRunQueue))
 		synctest.Wait()
 		for range 5 {
-			require.NoError(t, s.Notify(t.Context(), notifier.TopicRunQueue))
-			require.NoError(t, s.Notify(t.Context(), notifier.TopicEventInbox))
+			require.NoError(t, n.Notify(t.Context(), notifier.TopicRunQueue))
+			require.NoError(t, n.Notify(t.Context(), notifier.TopicEventInbox))
 		}
 		time.Sleep(time.Second)
 
 		assert.Equal(t, []sent{
-			{at: start, sender: s.id, topics: []notifier.Topic{notifier.TopicRunQueue}},
-			{at: start.Add(sendInterval), sender: s.id, topics: []notifier.Topic{notifier.TopicEventInbox, notifier.TopicRunQueue}},
+			{at: start, topics: []notifier.Topic{notifier.TopicRunQueue}},
+			{at: start.Add(sendInterval), topics: []notifier.Topic{notifier.TopicEventInbox, notifier.TopicRunQueue}},
 		}, f.sent())
 	})
 }
 
 func TestNotifyDuringASendIsSentAfterIt(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		f := newFakeBroadcaster()
+		f := newFakeChannels()
 		f.sendDelay = time.Hour
-		s := run(t, f)
-		ch := subscribe(t, s, notifier.TopicRunQueue)
+		n := run(t, f)
+		ch := subscribe(t, n, notifier.TopicRunQueue)
 
-		require.NoError(t, s.Notify(t.Context(), notifier.TopicRunQueue))
+		require.NoError(t, n.Notify(t.Context(), notifier.TopicRunQueue))
 		synctest.Wait()
 		received(ch)
-		require.NoError(t, s.Notify(t.Context(), notifier.TopicRunQueue))
+		require.NoError(t, n.Notify(t.Context(), notifier.TopicRunQueue))
 
 		assert.True(t, received(ch), "the subscriber of this server does not wait for the send")
 		assert.Len(t, f.sent(), 1)
@@ -170,12 +177,12 @@ func TestNotifyDuringASendIsSentAfterIt(t *testing.T) {
 
 func TestNotifyWithACancelledContextIsSent(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		f := newFakeBroadcaster()
-		s := run(t, f)
+		f := newFakeChannels()
+		n := run(t, f)
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 
-		require.NoError(t, s.Notify(ctx, notifier.TopicRunQueue))
+		require.NoError(t, n.Notify(ctx, notifier.TopicRunQueue))
 		synctest.Wait()
 
 		assert.Len(t, f.sent(), 1)
@@ -184,14 +191,14 @@ func TestNotifyWithACancelledContextIsSent(t *testing.T) {
 
 func TestStopSendsWhatIsPending(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		f := newFakeBroadcaster()
-		s := New(slog.New(slog.DiscardHandler), f)
-		require.NoError(t, s.Notify(t.Context(), notifier.TopicRunQueue))
-		s.Stop()
+		f := newFakeChannels()
+		n := newTestNotifier(f)
+		require.NoError(t, n.Notify(t.Context(), notifier.TopicRunQueue))
+		n.Stop()
 
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		require.NoError(t, s.Run(ctx))
+		require.NoError(t, n.Run(ctx))
 
 		assert.Len(t, f.sent(), 1)
 	})
@@ -200,19 +207,19 @@ func TestStopSendsWhatIsPending(t *testing.T) {
 func TestStopSendsAtMostOnceMore(t *testing.T) {
 	for range 50 {
 		synctest.Test(t, func(t *testing.T) {
-			f := newFakeBroadcaster()
+			f := newFakeChannels()
 			f.sendDelay = time.Hour
-			s := New(slog.New(slog.DiscardHandler), f)
+			n := newTestNotifier(f)
 			done := make(chan error, 1)
-			go func() { done <- s.Run(t.Context()) }()
+			go func() { done <- n.Run(t.Context()) }()
 
-			require.NoError(t, s.Notify(t.Context(), notifier.TopicRunQueue))
+			require.NoError(t, n.Notify(t.Context(), notifier.TopicRunQueue))
 			synctest.Wait()
-			s.Stop()
+			n.Stop()
 
 			ended := false
 			for range 10 {
-				require.NoError(t, s.Notify(t.Context(), notifier.TopicRunQueue))
+				require.NoError(t, n.Notify(t.Context(), notifier.TopicRunQueue))
 				time.Sleep(sendTimeout / 2)
 				synctest.Wait()
 				ended = ended || len(done) == 1
@@ -226,18 +233,18 @@ func TestStopSendsAtMostOnceMore(t *testing.T) {
 
 func TestReceiveWakesOnlyForOtherServers(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		f := newFakeBroadcaster()
-		s := run(t, f)
-		runs := subscribe(t, s, notifier.TopicRunQueue)
-		events := subscribe(t, s, notifier.TopicEventInbox)
+		f := newFakeChannels()
+		n := run(t, f)
+		runs := subscribe(t, n, notifier.TopicRunQueue)
+		events := subscribe(t, n, notifier.TopicEventInbox)
 		received(runs)
 		listens := f.listened()
 		listen := listens[len(listens)-1]
 
-		listen.Receive(s.id, notifier.TopicRunQueue)
+		listen.receive(n.id, notifier.TopicRunQueue)
 		assert.False(t, received(runs), "a signal of its own")
 
-		listen.Receive("other", notifier.TopicRunQueue)
+		listen.receive("other", notifier.TopicRunQueue)
 		assert.True(t, received(runs))
 		assert.False(t, received(events))
 
@@ -248,28 +255,28 @@ func TestReceiveWakesOnlyForOtherServers(t *testing.T) {
 
 func TestListenFollowsTheSubscribedTopics(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		f := newFakeBroadcaster()
-		s := run(t, f)
+		f := newFakeChannels()
+		n := run(t, f)
 		assert.Empty(t, f.listened(), "nothing to listen to")
 
-		runs := subscribe(t, s, notifier.TopicRunQueue)
-		subscribe(t, s, notifier.TopicRunQueue)
+		runs := subscribe(t, n, notifier.TopicRunQueue)
+		subscribe(t, n, notifier.TopicRunQueue)
 		require.Len(t, f.listened(), 1)
-		assert.Equal(t, []notifier.Topic{notifier.TopicRunQueue}, f.listened()[0].Topics)
+		assert.Equal(t, []notifier.Topic{notifier.TopicRunQueue}, f.listened()[0].topics)
 
 		received(runs)
-		subscribe(t, s, notifier.TopicEventInbox)
+		subscribe(t, n, notifier.TopicEventInbox)
 		require.Len(t, f.listened(), 2)
-		assert.Equal(t, []notifier.Topic{notifier.TopicEventInbox, notifier.TopicRunQueue}, f.listened()[1].Topics)
+		assert.Equal(t, []notifier.Topic{notifier.TopicEventInbox, notifier.TopicRunQueue}, f.listened()[1].topics)
 		assert.True(t, received(runs), "signals may have been missed between the two")
 	})
 }
 
 func TestListenAgainAfterALostConnection(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		f := newFakeBroadcaster()
-		s := run(t, f)
-		ch := subscribe(t, s, notifier.TopicRunQueue)
+		f := newFakeChannels()
+		n := run(t, f)
+		ch := subscribe(t, n, notifier.TopicRunQueue)
 
 		f.lose <- errors.New("lost")
 		time.Sleep(2 * firstReconnectDelay)
@@ -281,15 +288,15 @@ func TestListenAgainAfterALostConnection(t *testing.T) {
 }
 
 func TestListenBacksOff(t *testing.T) {
-	tests := map[string]*fakeBroadcaster{
+	tests := map[string]*fakeChannels{
 		"no connection":           {listenErr: errors.New("refused")},
 		"connection lost at once": {drop: true},
 	}
 	for name, f := range tests {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				s := run(t, f)
-				subscribe(t, s, notifier.TopicRunQueue)
+				n := run(t, f)
+				subscribe(t, n, notifier.TopicRunQueue)
 
 				time.Sleep(time.Minute)
 				synctest.Wait()
@@ -303,9 +310,9 @@ func TestListenBacksOff(t *testing.T) {
 
 func TestListenBacksOffAnewAfterALongConnection(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		f := newFakeBroadcaster()
-		s := run(t, f)
-		subscribe(t, s, notifier.TopicRunQueue)
+		f := newFakeChannels()
+		n := run(t, f)
+		subscribe(t, n, notifier.TopicRunQueue)
 
 		for i := range 10 {
 			time.Sleep(maxReconnectDelay)

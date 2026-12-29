@@ -50,19 +50,3 @@ type Notifier interface {
 	// Subscribe returns a channel that already holds one signal, and receives until ctx ends.
 	Subscribe(ctx context.Context, topic Topic) (<-chan struct{}, error)
 }
-
-// Broadcaster carries signals between servers. A signal can be lost or repeated.
-type Broadcaster interface {
-	// Broadcast sends one signal for each topic, naming the server that sends them.
-	Broadcast(ctx context.Context, sender string, topics []Topic) error
-	// Listen receives until ctx ends or the connection is lost. It does not reconnect.
-	Listen(ctx context.Context, params ListenParams) error
-}
-
-type ListenParams struct {
-	Topics []Topic
-	// Ready is called once signals of every topic arrive. Earlier ones may be lost.
-	Ready func()
-	// Receive must not block.
-	Receive func(sender string, topic Topic)
-}

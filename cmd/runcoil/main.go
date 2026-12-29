@@ -14,7 +14,6 @@ import (
 	"github.com/runcoil/runcoil/internal/dispatcher"
 	"github.com/runcoil/runcoil/internal/log"
 	"github.com/runcoil/runcoil/internal/notifier"
-	"github.com/runcoil/runcoil/internal/notifier/broadcast"
 	"github.com/runcoil/runcoil/internal/notifier/inprocess"
 	notifierpostgres "github.com/runcoil/runcoil/internal/notifier/postgres"
 	"github.com/runcoil/runcoil/internal/scheduler"
@@ -78,9 +77,9 @@ func run() error {
 
 	var wakeups notifier.Notifier = inprocess.NewNotifier()
 	if cfg.Notifier.Backend == notifier.BackendPostgres {
-		broadcastService := broadcast.New(logger, notifierpostgres.NewBroadcaster(pool))
-		manager.Add(broadcastService.Run, broadcastService.Stop)
-		wakeups = broadcastService
+		pgNotifier := notifierpostgres.NewNotifier(logger, pool)
+		manager.Add(pgNotifier.Run, pgNotifier.Stop)
+		wakeups = pgNotifier
 	}
 
 	store := postgres.NewStore(logger, db, queries, wakeups)

@@ -257,8 +257,7 @@ func (s *Service) createPartitions(ctx context.Context) error {
 }
 
 // Run does each job on its own ticker until Stop is called or ctx ends. Each job runs one
-// batch at a time, so Stop is seen within one batch, and a backlog in one job never holds
-// up the others.
+// batch at a time, so a backlog in one job never holds up the others.
 func (s *Service) Run(ctx context.Context) error {
 	s.startedAt = time.Now()
 	s.running.Store(true)
@@ -555,7 +554,7 @@ func (s *Service) finalizeUnackedCancels(ctx context.Context) {
 }
 
 // processEvents starts the triggered Runs and resumes the waiting Runs of one batch of sent
-// Events. A failed batch is tried again at the next tick.
+// Events.
 func (s *Service) processEvents(ctx context.Context) {
 	processed, err := s.runStore.ProcessEvents(ctx, batchSize)
 	if err != nil {

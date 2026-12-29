@@ -12,6 +12,12 @@ postgres:
   db: postgres
   ssl_mode: disable
   max_conns: 10
+  pooler_host: ""
+  pooler_port: 6432
+  pooler_user: ""
+  pooler_password: ""
+  pooler_db: ""
+  pooler_ssl_mode: ""
 
 notifier:
   backend: postgres

@@ -32,6 +32,7 @@ var _ DB = (*Client)(nil)
 // Client is a DB backed by a connection pool.
 type Client struct {
 	*pgxpool.Pool
+	direct *pgxpool.Pool
 }
 
 // txWrapper is a DB inside a transaction. A nested WithTx joins the transaction.
@@ -39,9 +40,10 @@ type txWrapper struct {
 	pgx.Tx
 }
 
-// NewClient wraps a pool.
-func NewClient(pool *pgxpool.Pool) *Client {
-	return &Client{Pool: pool}
+// NewClient wraps pool, and direct for what needs a session. Without a pooler they are the
+// same.
+func NewClient(pool, direct *pgxpool.Pool) *Client {
+	return &Client{Pool: pool, direct: direct}
 }
 
 // WithTx runs txFunc in a new transaction.
@@ -84,9 +86,9 @@ func (t *txWrapper) WithConn(_ context.Context, connFunc func(DB) error) error {
 	return connFunc(t)
 }
 
-// WithConn takes a connection out of the pool for connFunc and closes it after.
+// WithConn takes a connection out of the direct pool for connFunc and closes it after.
 func (c *Client) WithConn(ctx context.Context, connFunc func(DB) error) error {
-	pooled, err := c.Acquire(ctx)
+	pooled, err := c.direct.Acquire(ctx)
 	if err != nil {
 		return fmt.Errorf("acquire connection: %w", err)
 	}

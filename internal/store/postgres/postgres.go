@@ -72,6 +72,15 @@ func (c *Config) Validate() error {
 
 // NewPgxPool creates a connection pool and checks that the database answers.
 func NewPgxPool(ctx context.Context, cfg Config) (*pgxpool.Pool, error) {
+	pgConf, err := poolConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
+
+	return newPool(ctx, pgConf)
+}
+
+func poolConfig(cfg Config) (*pgxpool.Config, error) {
 	pgConf, err := pgxpool.ParseConfig(connectionString(cfg))
 	if err != nil {
 		return nil, fmt.Errorf("parse config: %w", err)
@@ -79,6 +88,10 @@ func NewPgxPool(ctx context.Context, cfg Config) (*pgxpool.Pool, error) {
 
 	pgConf.MaxConns = cfg.MaxConns
 
+	return pgConf, nil
+}
+
+func newPool(ctx context.Context, pgConf *pgxpool.Config) (*pgxpool.Pool, error) {
 	pool, err := pgxpool.NewWithConfig(ctx, pgConf)
 	if err != nil {
 		return nil, fmt.Errorf("create pool: %w", err)

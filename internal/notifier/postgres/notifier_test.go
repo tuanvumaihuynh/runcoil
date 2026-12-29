@@ -91,7 +91,7 @@ func (f *fakeChannels) listened() []listenParams {
 }
 
 func newTestNotifier(f *fakeChannels) *Notifier {
-	n := NewNotifier(slog.New(slog.DiscardHandler), nil)
+	n := NewNotifier(slog.New(slog.DiscardHandler), nil, nil)
 	n.notifyOthers = f.notify
 	n.listenToOthers = f.listen
 

@@ -13,7 +13,10 @@ import (
 	"github.com/runcoil/runcoil/internal/build"
 	"github.com/runcoil/runcoil/internal/dispatcher"
 	"github.com/runcoil/runcoil/internal/log"
+	"github.com/runcoil/runcoil/internal/notifier"
+	"github.com/runcoil/runcoil/internal/notifier/broadcast"
 	"github.com/runcoil/runcoil/internal/notifier/inprocess"
+	notifierpostgres "github.com/runcoil/runcoil/internal/notifier/postgres"
 	"github.com/runcoil/runcoil/internal/scheduler"
 	"github.com/runcoil/runcoil/internal/services/account"
 	"github.com/runcoil/runcoil/internal/services/apikey"
@@ -70,8 +73,17 @@ func run() error {
 
 	db := postgres.NewClient(pool)
 	queries := gen.Queries{}
-	notifier := inprocess.NewNotifier()
-	store := postgres.NewStore(logger, db, queries, notifier)
+
+	manager := service.NewManager()
+
+	var wakeups notifier.Notifier = inprocess.NewNotifier()
+	if cfg.Notifier.Backend == notifier.BackendPostgres {
+		broadcastService := broadcast.New(logger, notifierpostgres.NewBroadcaster(pool))
+		manager.Add(broadcastService.Run, broadcastService.Stop)
+		wakeups = broadcastService
+	}
+
+	store := postgres.NewStore(logger, db, queries, wakeups)
 
 	seedService := seed.New(cfg.Seed, logger, store)
 	if err := seedService.Seed(ctx); err != nil {
@@ -96,7 +108,7 @@ func run() error {
 		store,
 		store,
 		store,
-		notifier,
+		wakeups,
 		apiKeyService,
 		runService,
 		eventService,
@@ -104,7 +116,7 @@ func run() error {
 
 	cfg.Scheduler.WorkerTTL = cfg.Dispatcher.WorkerTTL
 	cfg.Scheduler.SessionMaxInactive = cfg.Account.SessionMaxInactive
-	schedulerService := scheduler.New(cfg.Scheduler, logger, store, store, store, store, store, notifier, dispatcherService)
+	schedulerService := scheduler.New(cfg.Scheduler, logger, store, store, store, store, store, wakeups, dispatcherService)
 	if err := schedulerService.PreparePartitions(ctx); err != nil {
 		return fmt.Errorf("prepare partitions: %w", err)
 	}
@@ -133,11 +145,9 @@ func run() error {
 
 	// The scheduler and the dispatcher stop first, so /readyz fails while the API still
 	// answers it.
-	manager := service.NewManager(
-		apiService,
-		dispatcherService,
-		schedulerService,
-	)
+	manager.Add(apiService.Run, apiService.Stop)
+	manager.Add(dispatcherService.Run, dispatcherService.Stop)
+	manager.Add(schedulerService.Run, schedulerService.Stop)
 
 	logger.InfoContext(ctx, "server is started",
 		slog.String("version", build.Version),

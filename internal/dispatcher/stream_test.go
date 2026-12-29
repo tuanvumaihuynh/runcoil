@@ -13,8 +13,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/runcoil/runcoil/internal/domain"
-	"github.com/runcoil/runcoil/internal/pubsub"
-	"github.com/runcoil/runcoil/internal/pubsub/inprocess"
+	"github.com/runcoil/runcoil/internal/notifier"
+	"github.com/runcoil/runcoil/internal/notifier/inprocess"
 	"github.com/runcoil/runcoil/internal/store"
 )
 
@@ -55,7 +55,7 @@ func newStreamService(t *testing.T, store store.WorkerStore) *Service {
 	t.Helper()
 
 	cfg := Config{Port: 7070, ClaimInterval: time.Hour, HeartbeatInterval: time.Hour, WorkerTTL: 2 * time.Hour, MaxLostAttempts: 5}
-	return New(cfg, slog.New(slog.DiscardHandler), store, nil, nil, inprocess.NewPubSub(), nil, nil, nil)
+	return New(cfg, slog.New(slog.DiscardHandler), store, nil, nil, inprocess.NewNotifier(), nil, nil, nil)
 }
 
 // newStream returns a stream whose worker already runs slots - free attempts.
@@ -343,12 +343,12 @@ func TestClaimAllAsksOnceForAnEmptyQueue(t *testing.T) {
 
 func TestAQueuedRunIsClaimedBeforeTheNextTick(t *testing.T) {
 	claimed := make(chan struct{}, 8)
-	ps := inprocess.NewPubSub()
+	n := inprocess.NewNotifier()
 	cfg := Config{Port: 7070, ClaimInterval: time.Hour, HeartbeatInterval: time.Hour, WorkerTTL: 2 * time.Hour}
 	s := New(cfg, slog.New(slog.DiscardHandler), &streamStore{claim: func(domain.ClaimRunsParams) ([]domain.Assign, error) {
 		claimed <- struct{}{}
 		return nil, nil
-	}}, nil, nil, ps, nil, nil, nil)
+	}}, nil, nil, n, nil, nil, nil)
 	s.put(newStream(uuid.New(), 1, 1, 1))
 	start(t, s)
 	t.Cleanup(s.Stop)
@@ -360,7 +360,7 @@ func TestAQueuedRunIsClaimedBeforeTheNextTick(t *testing.T) {
 			require.FailNow(t, "no claim "+when)
 		}
 
-		require.NoError(t, ps.Publish(t.Context(), pubsub.TopicRunQueue))
+		require.NoError(t, n.Notify(t.Context(), notifier.TopicRunQueue))
 	}
 }
 

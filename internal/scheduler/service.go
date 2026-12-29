@@ -12,7 +12,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/runcoil/runcoil/internal/domain"
-	"github.com/runcoil/runcoil/internal/pubsub"
+	"github.com/runcoil/runcoil/internal/notifier"
 	"github.com/runcoil/runcoil/internal/store"
 )
 
@@ -168,7 +168,7 @@ type Service struct {
 	taskStore      store.TaskStore
 	sessionStore   store.SessionStore
 	partitionStore store.PartitionStore
-	pubsub         pubsub.PubSub
+	notifier       notifier.Notifier
 	canceller      Canceller
 
 	running  atomic.Bool
@@ -188,7 +188,7 @@ func New(
 	taskStore store.TaskStore,
 	sessionStore store.SessionStore,
 	partitionStore store.PartitionStore,
-	ps pubsub.PubSub,
+	n notifier.Notifier,
 	canceller Canceller,
 ) *Service {
 	return &Service{
@@ -199,7 +199,7 @@ func New(
 		taskStore:      taskStore,
 		sessionStore:   sessionStore,
 		partitionStore: partitionStore,
-		pubsub:         ps,
+		notifier:       n,
 		canceller:      canceller,
 		stopped:        make(chan struct{}),
 	}
@@ -261,7 +261,7 @@ func (s *Service) Run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	sent, err := s.pubsub.Subscribe(ctx, pubsub.TopicEventInbox)
+	sent, err := s.notifier.Subscribe(ctx, notifier.TopicEventInbox)
 	if err != nil {
 		return fmt.Errorf("subscribe to the event inbox: %w", err)
 	}

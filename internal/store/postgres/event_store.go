@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"uuid"
 
-	"github.com/runcoil/runcoil/internal/pubsub"
+	"github.com/runcoil/runcoil/internal/notifier"
 	"github.com/runcoil/runcoil/internal/store"
 )
 
@@ -46,7 +46,7 @@ func (s *Store) SendEvent(ctx context.Context, params store.SendEventParams) (uu
 	}
 
 	if created {
-		s.publish(ctx, pubsub.TopicEventInbox)
+		s.notify(ctx, notifier.TopicEventInbox)
 	}
 
 	return eventID, nil

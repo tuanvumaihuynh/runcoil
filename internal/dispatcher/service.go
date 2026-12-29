@@ -15,7 +15,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/runcoil/runcoil/internal/domain"
-	"github.com/runcoil/runcoil/internal/pubsub"
+	"github.com/runcoil/runcoil/internal/notifier"
 	"github.com/runcoil/runcoil/internal/services"
 	"github.com/runcoil/runcoil/internal/store"
 )
@@ -125,7 +125,7 @@ type Service struct {
 	workerStore store.WorkerStore
 	runStore    store.RunStore
 	apiKeyStore store.APIKeyStore
-	pubsub      pubsub.PubSub
+	notifier    notifier.Notifier
 
 	apiKeyService services.APIKeyService
 	runService    services.RunService
@@ -158,7 +158,7 @@ func New(
 	workerStore store.WorkerStore,
 	runStore store.RunStore,
 	apiKeyStore store.APIKeyStore,
-	ps pubsub.PubSub,
+	n notifier.Notifier,
 	apiKeyService services.APIKeyService,
 	runService services.RunService,
 	eventService services.EventService,
@@ -169,7 +169,7 @@ func New(
 		workerStore:   workerStore,
 		runStore:      runStore,
 		apiKeyStore:   apiKeyStore,
-		pubsub:        ps,
+		notifier:      n,
 		apiKeyService: apiKeyService,
 		runService:    runService,
 		eventService:  eventService,
@@ -244,7 +244,7 @@ func (s *Service) loop(ctx context.Context, served <-chan error) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	queued, err := s.pubsub.Subscribe(ctx, pubsub.TopicRunQueue)
+	queued, err := s.notifier.Subscribe(ctx, notifier.TopicRunQueue)
 	if err != nil {
 		return fmt.Errorf("subscribe to the run queue: %w", err)
 	}

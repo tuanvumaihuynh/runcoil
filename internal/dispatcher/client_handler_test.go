@@ -16,7 +16,7 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/runcoil/runcoil/internal/apperr"
-	"github.com/runcoil/runcoil/internal/pubsub/inprocess"
+	"github.com/runcoil/runcoil/internal/notifier/inprocess"
 	"github.com/runcoil/runcoil/internal/services"
 	runcoilv1 "github.com/runcoil/runcoil/proto/gen/go/runcoil/v1"
 	"github.com/runcoil/runcoil/proto/gen/go/runcoil/v1/runcoilv1connect"
@@ -79,7 +79,7 @@ func newClient(t *testing.T, apiKeyService *fakeAPIKeyService, runService *fakeR
 	t.Helper()
 
 	cfg := Config{Port: 7070, ClaimInterval: time.Hour, HeartbeatInterval: time.Hour, WorkerTTL: 2 * time.Hour}
-	s := New(cfg, slog.New(slog.DiscardHandler), fakeWorkerStore{}, nil, nil, inprocess.NewPubSub(), apiKeyService, runService, runService)
+	s := New(cfg, slog.New(slog.DiscardHandler), fakeWorkerStore{}, nil, nil, inprocess.NewNotifier(), apiKeyService, runService, runService)
 	base, done := start(t, s)
 	t.Cleanup(func() {
 		s.Stop()

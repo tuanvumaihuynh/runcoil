@@ -533,7 +533,7 @@ func TestASentEventIsProcessedBeforeTheNextTick(t *testing.T) {
 	}
 	require.Eventually(t, func() bool { return processes() == 1 }, time.Second, time.Millisecond, "at the start")
 
-	ps.Publish(t.Context(), pubsub.TopicEventInbox)
+	require.NoError(t, ps.Publish(t.Context(), pubsub.TopicEventInbox))
 	require.Eventually(t, func() bool { return processes() == 2 }, time.Second, time.Millisecond, "after a wake-up")
 }
 

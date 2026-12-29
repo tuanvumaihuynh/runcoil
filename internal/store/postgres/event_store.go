@@ -46,7 +46,7 @@ func (s *Store) SendEvent(ctx context.Context, params store.SendEventParams) (uu
 	}
 
 	if created {
-		s.pubsub.Publish(ctx, pubsub.TopicEventInbox)
+		s.publish(ctx, pubsub.TopicEventInbox)
 	}
 
 	return eventID, nil

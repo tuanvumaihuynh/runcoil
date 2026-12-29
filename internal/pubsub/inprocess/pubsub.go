@@ -18,7 +18,7 @@ func NewPubSub() *PubSub {
 	return &PubSub{subscribers: make(map[pubsub.Topic][]chan struct{})}
 }
 
-func (p *PubSub) Publish(_ context.Context, topic pubsub.Topic) {
+func (p *PubSub) Publish(_ context.Context, topic pubsub.Topic) error {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 
@@ -28,6 +28,8 @@ func (p *PubSub) Publish(_ context.Context, topic pubsub.Topic) {
 		default:
 		}
 	}
+
+	return nil
 }
 
 func (p *PubSub) Subscribe(topic pubsub.Topic) <-chan struct{} {

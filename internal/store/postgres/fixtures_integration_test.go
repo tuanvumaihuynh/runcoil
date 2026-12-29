@@ -3,6 +3,7 @@ package postgres_test
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"testing"
 	"time"
 	"uuid"
@@ -34,7 +35,7 @@ func newFixture(t *testing.T) *fixture {
 	f := &fixture{
 		t:         t,
 		pool:      pool,
-		store:     postgres.NewStore(postgres.NewClient(pool), gen.Queries{}, inprocess.NewPubSub()),
+		store:     postgres.NewStore(slog.New(slog.DiscardHandler), postgres.NewClient(pool), gen.Queries{}, inprocess.NewPubSub()),
 		projectID: uuid.NewV7(),
 		taskID:    uuid.NewV7(),
 		apiKeyID:  uuid.NewV7(),

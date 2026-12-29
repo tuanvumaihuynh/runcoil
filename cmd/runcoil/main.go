@@ -71,7 +71,7 @@ func run() error {
 	db := postgres.NewClient(pool)
 	queries := gen.Queries{}
 	ps := inprocess.NewPubSub()
-	store := postgres.NewStore(db, queries, ps)
+	store := postgres.NewStore(logger, db, queries, ps)
 
 	seedService := seed.New(cfg.Seed, logger, store)
 	if err := seedService.Seed(ctx); err != nil {

@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/runcoil/runcoil/internal/pubsub"
 )
@@ -32,7 +33,7 @@ func TestPublishWakesEverySubscriberOfTheTopic(t *testing.T) {
 	received(second)
 	received(other)
 
-	p.Publish(t.Context(), pubsub.TopicRunQueue)
+	require.NoError(t, p.Publish(t.Context(), pubsub.TopicRunQueue))
 
 	assert.Equal(t, 1, received(first))
 	assert.Equal(t, 1, received(second))
@@ -44,7 +45,7 @@ func TestPublishMergesWakeUpsNobodyHasRead(t *testing.T) {
 	ch := p.Subscribe(pubsub.TopicRunQueue)
 
 	for range 3 {
-		p.Publish(t.Context(), pubsub.TopicRunQueue)
+		require.NoError(t, p.Publish(t.Context(), pubsub.TopicRunQueue))
 	}
 
 	assert.Equal(t, 1, received(ch))

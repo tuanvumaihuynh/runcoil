@@ -295,7 +295,7 @@ func (s *Store) PromoteDueDelayed(ctx context.Context, batchSize int) (int, erro
 	}
 
 	if len(ids) > 0 {
-		s.pubsub.Publish(pubsub.TopicRunQueue)
+		s.pubsub.Publish(ctx, pubsub.TopicRunQueue)
 	}
 
 	return len(ids), nil
@@ -400,7 +400,7 @@ func (s *Store) FireDueSchedules(ctx context.Context, batchSize int) (domain.Sch
 	}
 
 	if ticks.Fired > 0 {
-		s.pubsub.Publish(pubsub.TopicRunQueue)
+		s.pubsub.Publish(ctx, pubsub.TopicRunQueue)
 	}
 
 	return ticks, nil
@@ -622,7 +622,7 @@ func (s *Store) InvokeTask(ctx context.Context, params store.InvokeTaskParams) (
 	}
 
 	if created && params.Delay == nil {
-		s.pubsub.Publish(pubsub.TopicRunQueue)
+		s.pubsub.Publish(ctx, pubsub.TopicRunQueue)
 	}
 
 	return runID, nil

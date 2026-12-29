@@ -360,7 +360,7 @@ func TestAQueuedRunIsClaimedBeforeTheNextTick(t *testing.T) {
 			require.FailNow(t, "no claim "+when)
 		}
 
-		ps.Publish(pubsub.TopicRunQueue)
+		ps.Publish(t.Context(), pubsub.TopicRunQueue)
 	}
 }
 

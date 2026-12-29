@@ -1,5 +1,7 @@
 package pubsub
 
+import "context"
+
 type Topic string
 
 const (
@@ -9,8 +11,8 @@ const (
 
 // PubSub is best effort: a signal can be lost, repeated or merged with others.
 type PubSub interface {
-	// Publish never blocks.
-	Publish(topic Topic)
+	// Publish never blocks, and sends the signal even when ctx is cancelled.
+	Publish(ctx context.Context, topic Topic)
 	// Subscribe returns a channel that already holds one signal.
 	Subscribe(topic Topic) <-chan struct{}
 }

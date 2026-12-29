@@ -143,7 +143,7 @@ func (s *Store) WaitForEvent(ctx context.Context, params domain.WaitParams) (dom
 	}
 
 	if outcome.Resolved {
-		s.pubsub.Publish(pubsub.TopicRunQueue)
+		s.pubsub.Publish(ctx, pubsub.TopicRunQueue)
 	}
 
 	return outcome, nil
@@ -195,7 +195,7 @@ func (s *Store) SendEventStep(ctx context.Context, params domain.SendEventStepPa
 	}
 
 	if stored {
-		s.pubsub.Publish(pubsub.TopicEventInbox)
+		s.pubsub.Publish(ctx, pubsub.TopicEventInbox)
 	}
 
 	return record, nil
@@ -265,7 +265,7 @@ func (s *Store) ProcessEvents(ctx context.Context, batchSize int) (domain.Proces
 	}
 
 	if processed.Started > 0 || processed.Resumed > 0 {
-		s.pubsub.Publish(pubsub.TopicRunQueue)
+		s.pubsub.Publish(ctx, pubsub.TopicRunQueue)
 	}
 
 	return processed, nil
@@ -309,7 +309,7 @@ func (s *Store) ExpireWaits(ctx context.Context, batchSize int) (int, error) {
 	}
 
 	if len(ids) > 0 {
-		s.pubsub.Publish(pubsub.TopicRunQueue)
+		s.pubsub.Publish(ctx, pubsub.TopicRunQueue)
 	}
 
 	return len(ids), nil

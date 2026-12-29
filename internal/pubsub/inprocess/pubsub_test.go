@@ -32,7 +32,7 @@ func TestPublishWakesEverySubscriberOfTheTopic(t *testing.T) {
 	received(second)
 	received(other)
 
-	p.Publish(pubsub.TopicRunQueue)
+	p.Publish(t.Context(), pubsub.TopicRunQueue)
 
 	assert.Equal(t, 1, received(first))
 	assert.Equal(t, 1, received(second))
@@ -44,7 +44,7 @@ func TestPublishMergesWakeUpsNobodyHasRead(t *testing.T) {
 	ch := p.Subscribe(pubsub.TopicRunQueue)
 
 	for range 3 {
-		p.Publish(pubsub.TopicRunQueue)
+		p.Publish(t.Context(), pubsub.TopicRunQueue)
 	}
 
 	assert.Equal(t, 1, received(ch))

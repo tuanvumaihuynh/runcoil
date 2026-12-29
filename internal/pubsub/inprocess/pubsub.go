@@ -1,6 +1,7 @@
 package inprocess
 
 import (
+	"context"
 	"sync"
 
 	"github.com/runcoil/runcoil/internal/pubsub"
@@ -17,7 +18,7 @@ func NewPubSub() *PubSub {
 	return &PubSub{subscribers: make(map[pubsub.Topic][]chan struct{})}
 }
 
-func (p *PubSub) Publish(topic pubsub.Topic) {
+func (p *PubSub) Publish(_ context.Context, topic pubsub.Topic) {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 

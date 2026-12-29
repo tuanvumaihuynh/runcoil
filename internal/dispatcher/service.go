@@ -257,11 +257,16 @@ func (s *Service) loop(ctx context.Context, served <-chan error) error {
 		return fmt.Errorf("subscribe to cancels: %w", err)
 	}
 
+	// On a goroutine of its own, so that a slow claim does not hold up a cancel.
+	var cancelling sync.WaitGroup
+	cancelling.Go(func() { s.cancelLoop(ctx, cancelled) })
+	defer func() {
+		cancel()
+		cancelling.Wait()
+	}()
+
 	claim := time.NewTicker(s.cfg.ClaimInterval)
 	defer claim.Stop()
-
-	cancels := time.NewTicker(cancelInterval)
-	defer cancels.Stop()
 
 	flush := time.NewTicker(s.cfg.WorkerTTL / 3)
 	defer flush.Stop()
@@ -283,10 +288,6 @@ func (s *Service) loop(ctx context.Context, served <-chan error) error {
 			s.claimAll(ctx)
 		case <-s.freed:
 			s.claimAll(ctx)
-		case <-cancels.C:
-			s.sendCancels(ctx)
-		case <-cancelled:
-			s.sendCancels(ctx)
 		case <-flush.C:
 			s.flushHeartbeats(ctx)
 			s.flushKeyUses(ctx)
@@ -295,6 +296,22 @@ func (s *Service) loop(ctx context.Context, served <-chan error) error {
 				s.logger.ErrorContext(ctx, "beat dispatcher failed", slog.Any("error", err))
 			}
 		}
+	}
+}
+
+func (s *Service) cancelLoop(ctx context.Context, cancelled <-chan struct{}) {
+	ticker := time.NewTicker(cancelInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		case <-cancelled:
+		}
+
+		s.sendCancels(ctx)
 	}
 }
 

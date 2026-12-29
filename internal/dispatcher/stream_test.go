@@ -498,6 +498,38 @@ func TestSendCancels(t *testing.T) {
 	assert.Len(t, newer.out, 1)
 }
 
+func TestACancelDoesNotWaitForAClaim(t *testing.T) {
+	st := newStream(uuid.New(), 2, 2, 2)
+	lease := assign().Lease
+	st.held[lease] = false
+
+	claiming, unblock := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	s := newStreamService(t, &streamStore{
+		cancels: []domain.LeaseCancel{{WorkerID: st.workerID, StreamID: st.id, Lease: lease}},
+		claim: func(domain.ClaimRunsParams) ([]domain.Assign, error) {
+			once.Do(func() { close(claiming) })
+			<-unblock
+
+			return nil, nil
+		},
+	})
+	start(t, s)
+	t.Cleanup(s.Stop)
+	t.Cleanup(func() { close(unblock) })
+	s.put(st)
+	s.wakeClaim()
+	<-claiming
+	require.NoError(t, s.notifier.Notify(t.Context(), notifier.TopicCancel))
+
+	select {
+	case msg := <-st.out:
+		assert.Equal(t, &lease, msg.TimedOut)
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "the cancel waits for the claim")
+	}
+}
+
 func TestSendCancelsEndsTheStreamWhenItsBufferIsFull(t *testing.T) {
 	st := newStream(uuid.New(), 1, 1, 0)
 	lease := assign().Lease

@@ -201,7 +201,12 @@ func (s *Service) finishAttach(st *stream, notHeld []domain.Lease) int {
 	}
 	st.attached = true
 
-	return st.free()
+	free := st.free()
+	if free > 0 {
+		s.wakeClaim()
+	}
+
+	return free
 }
 
 // drop removes the worker's stream if it is still streamID, so an old stream that ends
@@ -334,8 +339,21 @@ func (s *Service) release(workerID uuid.UUID, lease domain.Lease) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if st, ok := s.streams[workerID]; ok {
+	st, ok := s.streams[workerID]
+	if !ok {
+		return
+	}
+
+	if _, held := st.held[lease]; held {
 		delete(st.held, lease)
+		s.wakeClaim()
+	}
+}
+
+func (s *Service) wakeClaim() {
+	select {
+	case s.freed <- struct{}{}:
+	default:
 	}
 }
 

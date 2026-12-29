@@ -85,4 +85,4 @@ Names and keys must be valid UTF-8 with no NUL byte.
 
 The server keeps an Event for at least 30 days by default. The server setting `retention.max-age` changes the time. It drops Events a whole UTC day at a time, so an Event can stay longer, and a wait can still find it until it is dropped.
 
-The server looks for new Events every 100 milliseconds. The server setting `scheduler.event-process-interval` changes that. See [Server configuration](/reference/server-configuration/#scheduler).
+A new Event wakes the server, which usually processes it within milliseconds. The server also looks for Events every 100 milliseconds, which the server setting `scheduler.event-process-interval` changes. It processes up to 500 Events at a time, so a burst takes longer. See [Server configuration](/reference/server-configuration/#scheduler).

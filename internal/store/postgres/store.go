@@ -1,14 +1,32 @@
 package postgres
 
-import "github.com/runcoil/runcoil/internal/store/postgres/gen"
+import (
+	"context"
+	"log/slog"
+
+	"github.com/runcoil/runcoil/internal/notifier"
+	"github.com/runcoil/runcoil/internal/store/postgres/gen"
+)
 
 // Store keeps the tables of every subject on db.
 type Store struct {
-	db      DB
-	queries gen.Queries
+	logger   *slog.Logger
+	db       DB
+	queries  gen.Queries
+	notifier notifier.Notifier
 }
 
 // NewStore creates a Store on db.
-func NewStore(db DB, queries gen.Queries) *Store {
-	return &Store{db: db, queries: queries}
+func NewStore(logger *slog.Logger, db DB, queries gen.Queries, n notifier.Notifier) *Store {
+	return &Store{logger: logger, db: db, queries: queries, notifier: n}
+}
+
+// notify only logs a failure: the write is already committed, so it must not fail.
+func (s *Store) notify(ctx context.Context, topic notifier.Topic) {
+	if err := s.notifier.Notify(ctx, topic); err != nil {
+		s.logger.WarnContext(ctx, "notify failed",
+			slog.String("topic", string(topic)),
+			slog.Any("error", err),
+		)
+	}
 }

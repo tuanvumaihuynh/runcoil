@@ -10,6 +10,7 @@ import (
 	"uuid"
 
 	"github.com/runcoil/runcoil/internal/domain"
+	"github.com/runcoil/runcoil/internal/notifier"
 	"github.com/runcoil/runcoil/internal/store"
 	"github.com/runcoil/runcoil/internal/store/postgres/gen"
 )
@@ -293,6 +294,10 @@ func (s *Store) PromoteDueDelayed(ctx context.Context, batchSize int) (int, erro
 		return 0, fmt.Errorf("promote due delayed runs: %w", err)
 	}
 
+	if len(ids) > 0 {
+		s.notify(ctx, notifier.TopicRunQueue)
+	}
+
 	return len(ids), nil
 }
 
@@ -392,6 +397,10 @@ func (s *Store) FireDueSchedules(ctx context.Context, batchSize int) (domain.Sch
 	})
 	if err != nil {
 		return domain.ScheduleTicks{}, fmt.Errorf("fire due schedules in transaction: %w", err)
+	}
+
+	if ticks.Fired > 0 {
+		s.notify(ctx, notifier.TopicRunQueue)
 	}
 
 	return ticks, nil
@@ -554,6 +563,7 @@ const idempotencyScopeInvoke = "invoke"
 // project has no such Task, and domain.ErrTaskArchived when it is archived.
 func (s *Store) InvokeTask(ctx context.Context, params store.InvokeTaskParams) (uuid.UUID, error) {
 	var runID uuid.UUID
+	created := false
 	err := s.db.WithTx(ctx, func(tx DB) error {
 		if params.IdempotencyKey != nil {
 			heldBy, claimed, err := s.claimIdempotencyKey(ctx, tx, idempotencyClaim{
@@ -595,6 +605,7 @@ func (s *Store) InvokeTask(ctx context.Context, params store.InvokeTaskParams) (
 		}
 
 		runID = params.ID
+		created = true
 
 		return nil
 	})
@@ -608,6 +619,10 @@ func (s *Store) InvokeTask(ctx context.Context, params store.InvokeTaskParams) (
 		}
 
 		return uuid.Nil(), fmt.Errorf("invoke task in transaction: %w", err)
+	}
+
+	if created && params.Delay == nil {
+		s.notify(ctx, notifier.TopicRunQueue)
 	}
 
 	return runID, nil

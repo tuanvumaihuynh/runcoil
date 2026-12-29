@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/runcoil/runcoil/internal/domain"
+	"github.com/runcoil/runcoil/internal/notifier"
 	"github.com/runcoil/runcoil/internal/services"
 	"github.com/runcoil/runcoil/internal/store"
 )
@@ -83,7 +85,7 @@ func (c RetryConfig) Policy() domain.RetryPolicy {
 // RegisterFlags declares every key with its default and help text.
 func (c *Config) RegisterFlags(fs *pflag.FlagSet) {
 	fs.IntVar(&c.Port, "dispatcher.port", 7070, "Port of the worker protocol and the client API, over HTTP/2.")
-	fs.DurationVar(&c.ClaimInterval, "dispatcher.claim-interval", 100*time.Millisecond, "How often the dispatcher claims queued Runs for the workers with free slots.")
+	fs.DurationVar(&c.ClaimInterval, "dispatcher.claim-interval", 100*time.Millisecond, "How often the dispatcher looks for queued Runs for the workers with free slots. A new Run or a freed slot also wakes it, so a Run usually starts sooner.")
 	fs.DurationVar(&c.HeartbeatInterval, "dispatcher.heartbeat-interval", 10*time.Second, "How often a worker sends a heartbeat, and the server a keepalive.")
 	fs.DurationVar(&c.WorkerTTL, "dispatcher.worker-ttl", 30*time.Second, "With no heartbeat for longer than this, a worker session ends.")
 	c.Retry.RegisterFlags(fs)
@@ -123,6 +125,7 @@ type Service struct {
 	workerStore store.WorkerStore
 	runStore    store.RunStore
 	apiKeyStore store.APIKeyStore
+	notifier    notifier.Notifier
 
 	apiKeyService services.APIKeyService
 	runService    services.RunService
@@ -141,6 +144,8 @@ type Service struct {
 	keyUsesMu sync.Mutex
 	keyUses   map[uuid.UUID]time.Time
 
+	freed chan struct{}
+
 	serving  atomic.Bool
 	stopped  chan struct{}
 	stopOnce sync.Once
@@ -153,6 +158,7 @@ func New(
 	workerStore store.WorkerStore,
 	runStore store.RunStore,
 	apiKeyStore store.APIKeyStore,
+	n notifier.Notifier,
 	apiKeyService services.APIKeyService,
 	runService services.RunService,
 	eventService services.EventService,
@@ -163,6 +169,7 @@ func New(
 		workerStore:   workerStore,
 		runStore:      runStore,
 		apiKeyStore:   apiKeyStore,
+		notifier:      n,
 		apiKeyService: apiKeyService,
 		runService:    runService,
 		eventService:  eventService,
@@ -170,6 +177,7 @@ func New(
 		streams:       make(map[uuid.UUID]*stream),
 		beats:         make(map[uuid.UUID]time.Time),
 		keyUses:       make(map[uuid.UUID]time.Time),
+		freed:         make(chan struct{}, 1),
 		stopped:       make(chan struct{}),
 	}
 }
@@ -233,6 +241,14 @@ func (s *Service) serve(ctx context.Context, listener net.Listener) error {
 
 // loop claims, flushes and beats until Stop is called, ctx ends or the server fails.
 func (s *Service) loop(ctx context.Context, served <-chan error) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	queued, err := s.notifier.Subscribe(ctx, notifier.TopicRunQueue)
+	if err != nil {
+		return fmt.Errorf("subscribe to the run queue: %w", err)
+	}
+
 	claim := time.NewTicker(s.cfg.ClaimInterval)
 	defer claim.Stop()
 
@@ -251,6 +267,10 @@ func (s *Service) loop(ctx context.Context, served <-chan error) error {
 		case err := <-served:
 			return fmt.Errorf("serve http: %w", err)
 		case <-claim.C:
+			s.claimAll(ctx)
+		case <-queued:
+			s.claimAll(ctx)
+		case <-s.freed:
 			s.claimAll(ctx)
 		case <-flush.C:
 			s.flushHeartbeats(ctx)
@@ -290,9 +310,21 @@ func (s *Service) isStopping() bool {
 	}
 }
 
-// claimAll claims queued Runs for every stream with free slots and pushes them.
+// claimAll claims queued Runs for every stream with free slots and pushes them. A claim
+// that leaves slots free found no more Runs, so later streams with only those Tasks are
+// skipped.
 func (s *Service) claimAll(ctx context.Context) {
+	empty := make(map[uuid.UUID]struct{})
+	isEmpty := func(taskID uuid.UUID) bool {
+		_, ok := empty[taskID]
+		return ok
+	}
+
 	for _, c := range s.claimable() {
+		if !slices.ContainsFunc(c.taskIDs, func(id uuid.UUID) bool { return !isEmpty(id) }) {
+			continue
+		}
+
 		assigns, err := s.workerStore.ClaimRuns(ctx, domain.ClaimRunsParams{
 			WorkerID:     c.workerID,
 			DispatcherID: s.id,
@@ -320,6 +352,12 @@ func (s *Service) claimAll(ctx context.Context) {
 			s.end(c.workerID, c.streamID)
 
 			continue
+		}
+
+		if len(assigns) < c.free {
+			for _, id := range c.taskIDs {
+				empty[id] = struct{}{}
+			}
 		}
 
 		s.push(ctx, c.workerID, c.streamID, assigns)

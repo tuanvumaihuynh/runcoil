@@ -15,6 +15,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/runcoil/runcoil/internal/domain"
+	"github.com/runcoil/runcoil/internal/notifier"
+	"github.com/runcoil/runcoil/internal/notifier/inprocess"
 	"github.com/runcoil/runcoil/internal/store"
 )
 
@@ -359,7 +361,7 @@ func testConfig() Config {
 }
 
 func newService(runStore store.RunStore) *Service {
-	return New(testConfig(), slog.New(slog.DiscardHandler), runStore, &fakeWorkerStore{}, &fakeTaskStore{}, &fakeSessionStore{}, &fakePartitionStore{}, &fakeCanceller{})
+	return New(testConfig(), slog.New(slog.DiscardHandler), runStore, &fakeWorkerStore{}, &fakeTaskStore{}, &fakeSessionStore{}, &fakePartitionStore{}, inprocess.NewNotifier(), &fakeCanceller{})
 }
 
 // start runs s until the test ends, and returns the channel Run's error arrives on.
@@ -415,7 +417,7 @@ func TestAFailedJobIsTriedAgainAtTheNextTick(t *testing.T) {
 
 func TestTheReaperEndsDeadWorkersWithTheWorkerTTL(t *testing.T) {
 	workers := &fakeWorkerStore{}
-	s := New(testConfig(), slog.New(slog.DiscardHandler), &fakeRunStore{}, workers, &fakeTaskStore{}, &fakeSessionStore{}, &fakePartitionStore{}, &fakeCanceller{})
+	s := New(testConfig(), slog.New(slog.DiscardHandler), &fakeRunStore{}, workers, &fakeTaskStore{}, &fakeSessionStore{}, &fakePartitionStore{}, inprocess.NewNotifier(), &fakeCanceller{})
 	start(t, s)
 
 	require.Eventually(t, func() bool { n, _, _ := workers.calls(); return n >= 2 }, time.Second, 5*time.Millisecond)
@@ -429,7 +431,7 @@ func TestTheReaperWaitsOneTTLAfterTheStart(t *testing.T) {
 	cfg := testConfig()
 	cfg.WorkerTTL = time.Hour
 	workers := &fakeWorkerStore{}
-	s := New(cfg, slog.New(slog.DiscardHandler), &fakeRunStore{}, workers, &fakeTaskStore{}, &fakeSessionStore{}, &fakePartitionStore{}, &fakeCanceller{})
+	s := New(cfg, slog.New(slog.DiscardHandler), &fakeRunStore{}, workers, &fakeTaskStore{}, &fakeSessionStore{}, &fakePartitionStore{}, inprocess.NewNotifier(), &fakeCanceller{})
 	start(t, s)
 
 	time.Sleep(60 * time.Millisecond)
@@ -503,7 +505,7 @@ func TestRunCancelsTimedOutAttempts(t *testing.T) {
 	cancel := domain.LeaseCancel{WorkerID: uuid.NewV7(), Lease: domain.Lease{RunID: uuid.NewV7(), Epoch: 7}}
 	runStore := &fakeRunStore{cancels: []domain.LeaseCancel{cancel}}
 	canceller := &fakeCanceller{}
-	s := New(testConfig(), slog.New(slog.DiscardHandler), runStore, &fakeWorkerStore{}, &fakeTaskStore{}, &fakeSessionStore{}, &fakePartitionStore{}, canceller)
+	s := New(testConfig(), slog.New(slog.DiscardHandler), runStore, &fakeWorkerStore{}, &fakeTaskStore{}, &fakeSessionStore{}, &fakePartitionStore{}, inprocess.NewNotifier(), canceller)
 	start(t, s)
 
 	require.Eventually(t, func() bool { return len(canceller.sentCancels()) == 1 }, time.Second, 5*time.Millisecond)
@@ -514,6 +516,25 @@ func TestRunCancelsTimedOutAttempts(t *testing.T) {
 
 	assert.Positive(t, runStore.finalizes)
 	assert.Equal(t, time.Minute, runStore.grace)
+}
+
+func TestASentEventIsProcessedBeforeTheNextTick(t *testing.T) {
+	cfg := testConfig()
+	cfg.EventProcessInterval = time.Hour
+	runStore := &fakeRunStore{}
+	n := inprocess.NewNotifier()
+	start(t, New(cfg, slog.New(slog.DiscardHandler), runStore, &fakeWorkerStore{}, &fakeTaskStore{}, &fakeSessionStore{}, &fakePartitionStore{}, n, &fakeCanceller{}))
+
+	processes := func() int {
+		runStore.mu.Lock()
+		defer runStore.mu.Unlock()
+
+		return runStore.processes
+	}
+	require.Eventually(t, func() bool { return processes() == 1 }, time.Second, time.Millisecond, "at the start")
+
+	require.NoError(t, n.Notify(t.Context(), notifier.TopicEventInbox))
+	require.Eventually(t, func() bool { return processes() == 2 }, time.Second, time.Millisecond, "after a wake-up")
 }
 
 func TestRunProcessesEventsAndExpiresWaits(t *testing.T) {
@@ -530,7 +551,7 @@ func TestRunProcessesEventsAndExpiresWaits(t *testing.T) {
 
 func TestRetentionRunsAtStartAndEachInterval(t *testing.T) {
 	partitions := &fakePartitionStore{}
-	s := New(testConfig(), slog.New(slog.DiscardHandler), &fakeRunStore{}, &fakeWorkerStore{}, &fakeTaskStore{}, &fakeSessionStore{}, partitions, &fakeCanceller{})
+	s := New(testConfig(), slog.New(slog.DiscardHandler), &fakeRunStore{}, &fakeWorkerStore{}, &fakeTaskStore{}, &fakeSessionStore{}, partitions, inprocess.NewNotifier(), &fakeCanceller{})
 	start(t, s)
 
 	require.Eventually(t, func() bool { _, d, _ := partitions.calls(); return d >= 3 }, time.Second, 5*time.Millisecond)
@@ -542,7 +563,7 @@ func TestRetentionRunsAtStartAndEachInterval(t *testing.T) {
 
 func TestAFailedCreateStillDropsInThatPass(t *testing.T) {
 	partitions := &fakePartitionStore{err: errors.New("lock timeout")}
-	s := New(testConfig(), slog.New(slog.DiscardHandler), &fakeRunStore{}, &fakeWorkerStore{}, &fakeTaskStore{}, &fakeSessionStore{}, partitions, &fakeCanceller{})
+	s := New(testConfig(), slog.New(slog.DiscardHandler), &fakeRunStore{}, &fakeWorkerStore{}, &fakeTaskStore{}, &fakeSessionStore{}, partitions, inprocess.NewNotifier(), &fakeCanceller{})
 	start(t, s)
 
 	require.Eventually(t, func() bool { _, d, _ := partitions.calls(); return d >= 3 }, time.Second, 5*time.Millisecond,
@@ -552,7 +573,7 @@ func TestAFailedCreateStillDropsInThatPass(t *testing.T) {
 func TestASlowDropHoldsUpNoOtherJob(t *testing.T) {
 	runs := &fakeRunStore{fullPromote: true}
 	partitions := &fakePartitionStore{block: make(chan struct{})}
-	s := New(testConfig(), slog.New(slog.DiscardHandler), runs, &fakeWorkerStore{}, &fakeTaskStore{}, &fakeSessionStore{}, partitions, &fakeCanceller{})
+	s := New(testConfig(), slog.New(slog.DiscardHandler), runs, &fakeWorkerStore{}, &fakeTaskStore{}, &fakeSessionStore{}, partitions, inprocess.NewNotifier(), &fakeCanceller{})
 	done := start(t, s)
 
 	require.Eventually(t, func() bool { p, _ := runs.calls(); return p >= 5 }, time.Second, 5*time.Millisecond,
@@ -570,14 +591,14 @@ func TestASlowDropHoldsUpNoOtherJob(t *testing.T) {
 
 func TestPreparePartitionsAtBootToleratesAFailedCreate(t *testing.T) {
 	partitions := &fakePartitionStore{err: errors.New("lock timeout")}
-	s := New(testConfig(), slog.New(slog.DiscardHandler), &fakeRunStore{}, &fakeWorkerStore{}, &fakeTaskStore{}, &fakeSessionStore{}, partitions, &fakeCanceller{})
+	s := New(testConfig(), slog.New(slog.DiscardHandler), &fakeRunStore{}, &fakeWorkerStore{}, &fakeTaskStore{}, &fakeSessionStore{}, partitions, inprocess.NewNotifier(), &fakeCanceller{})
 
 	require.NoError(t, s.PreparePartitions(context.Background()), "today and tomorrow have their partitions")
 }
 
 func TestPreparePartitionsAtBootFailsWithoutTodayOrTomorrow(t *testing.T) {
 	partitions := &fakePartitionStore{err: errors.New("lock timeout"), missing: []string{"runs_p20261210"}}
-	s := New(testConfig(), slog.New(slog.DiscardHandler), &fakeRunStore{}, &fakeWorkerStore{}, &fakeTaskStore{}, &fakeSessionStore{}, partitions, &fakeCanceller{})
+	s := New(testConfig(), slog.New(slog.DiscardHandler), &fakeRunStore{}, &fakeWorkerStore{}, &fakeTaskStore{}, &fakeSessionStore{}, partitions, inprocess.NewNotifier(), &fakeCanceller{})
 
 	require.ErrorContains(t, s.PreparePartitions(context.Background()), "runs_p20261210")
 }
@@ -585,7 +606,7 @@ func TestPreparePartitionsAtBootFailsWithoutTodayOrTomorrow(t *testing.T) {
 func TestPreparePartitionsAtBootWaitsForAnotherServer(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		partitions := &fakePartitionStore{missing: []string{"runs_p20261210"}, missingFor: 3}
-		s := New(testConfig(), slog.New(slog.DiscardHandler), &fakeRunStore{}, &fakeWorkerStore{}, &fakeTaskStore{}, &fakeSessionStore{}, partitions, &fakeCanceller{})
+		s := New(testConfig(), slog.New(slog.DiscardHandler), &fakeRunStore{}, &fakeWorkerStore{}, &fakeTaskStore{}, &fakeSessionStore{}, partitions, inprocess.NewNotifier(), &fakeCanceller{})
 
 		require.NoError(t, s.PreparePartitions(t.Context()))
 
@@ -597,7 +618,7 @@ func TestPreparePartitionsAtBootWaitsForAnotherServer(t *testing.T) {
 func TestPreparePartitionsAtBootStopsWaitingWithTheContext(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		partitions := &fakePartitionStore{missing: []string{"runs_p20261210"}}
-		s := New(testConfig(), slog.New(slog.DiscardHandler), &fakeRunStore{}, &fakeWorkerStore{}, &fakeTaskStore{}, &fakeSessionStore{}, partitions, &fakeCanceller{})
+		s := New(testConfig(), slog.New(slog.DiscardHandler), &fakeRunStore{}, &fakeWorkerStore{}, &fakeTaskStore{}, &fakeSessionStore{}, partitions, inprocess.NewNotifier(), &fakeCanceller{})
 
 		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 		defer cancel()
@@ -612,7 +633,7 @@ func TestRetentionDeletesExpiredRowsUntilABatchIsShort(t *testing.T) {
 	runs := &fakeRunStore{keyBatches: []int{batchSize, batchSize, 3}}
 	workers := &fakeWorkerStore{}
 	sessions := &fakeSessionStore{}
-	s := New(cfg, slog.New(slog.DiscardHandler), runs, workers, &fakeTaskStore{}, sessions, &fakePartitionStore{}, &fakeCanceller{})
+	s := New(cfg, slog.New(slog.DiscardHandler), runs, workers, &fakeTaskStore{}, sessions, &fakePartitionStore{}, inprocess.NewNotifier(), &fakeCanceller{})
 	start(t, s)
 
 	require.Eventually(t, func() bool { return workers.endedMaxAge() > 0 }, time.Second, 5*time.Millisecond)
@@ -627,7 +648,7 @@ func TestRetentionFailsRunsOfArchivedTasksUntilABatchIsShort(t *testing.T) {
 	cfg.RetentionInterval = time.Hour
 	runs := &fakeRunStore{archivedBatches: []int{batchSize, 3}}
 	workers := &fakeWorkerStore{}
-	s := New(cfg, slog.New(slog.DiscardHandler), runs, workers, &fakeTaskStore{}, &fakeSessionStore{}, &fakePartitionStore{}, &fakeCanceller{})
+	s := New(cfg, slog.New(slog.DiscardHandler), runs, workers, &fakeTaskStore{}, &fakeSessionStore{}, &fakePartitionStore{}, inprocess.NewNotifier(), &fakeCanceller{})
 	start(t, s)
 
 	require.Eventually(t, func() bool { return workers.endedMaxAge() > 0 }, time.Second, 5*time.Millisecond)
@@ -638,7 +659,7 @@ func TestRetentionFailsRunsOfArchivedTasksUntilABatchIsShort(t *testing.T) {
 func TestStaleTasksAreArchivedEachMinute(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		tasks := &fakeTaskStore{}
-		s := New(testConfig(), slog.New(slog.DiscardHandler), &fakeRunStore{}, &fakeWorkerStore{}, tasks, &fakeSessionStore{}, &fakePartitionStore{}, &fakeCanceller{})
+		s := New(testConfig(), slog.New(slog.DiscardHandler), &fakeRunStore{}, &fakeWorkerStore{}, tasks, &fakeSessionStore{}, &fakePartitionStore{}, inprocess.NewNotifier(), &fakeCanceller{})
 		done := start(t, s)
 
 		time.Sleep(2*time.Minute + time.Second)

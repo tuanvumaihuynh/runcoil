@@ -8,6 +8,7 @@ import (
 	"uuid"
 
 	"github.com/runcoil/runcoil/internal/domain"
+	"github.com/runcoil/runcoil/internal/notifier"
 	"github.com/runcoil/runcoil/internal/store/postgres/gen"
 )
 
@@ -141,6 +142,10 @@ func (s *Store) WaitForEvent(ctx context.Context, params domain.WaitParams) (dom
 		return domain.WaitOutcome{}, fmt.Errorf("wait for event: %w", err)
 	}
 
+	if outcome.Resolved {
+		s.notify(ctx, notifier.TopicRunQueue)
+	}
+
 	return outcome, nil
 }
 
@@ -148,14 +153,15 @@ func (s *Store) WaitForEvent(ctx context.Context, params domain.WaitParams) (dom
 // Step already stored is returned as it is, and no second Event is stored.
 func (s *Store) SendEventStep(ctx context.Context, params domain.SendEventStepParams) (domain.StepRecord, error) {
 	var record domain.StepRecord
+	stored := false
 	err := s.withLease(ctx, params.WorkerID, params.Lease, func(tx DB, held gen.LeaseLockRow) error {
-		stored, found, err := s.getStep(ctx, tx, params.Lease.RunID, params.StepID)
+		existing, found, err := s.getStep(ctx, tx, params.Lease.RunID, params.StepID)
 		if err != nil {
 			return fmt.Errorf("read step: %w", err)
 		}
 
-		if found && stored.Kind == domain.StepKindSend {
-			record = stored
+		if found && existing.Kind == domain.StepKindSend {
+			record = existing
 			return nil
 		}
 
@@ -180,11 +186,16 @@ func (s *Store) SendEventStep(ctx context.Context, params domain.SendEventStepPa
 		}
 
 		record = domain.StepRecord{StepID: params.StepID, Kind: domain.StepKindSend, Output: output}
+		stored = true
 
 		return nil
 	})
 	if err != nil {
 		return domain.StepRecord{}, fmt.Errorf("send event step: %w", err)
+	}
+
+	if stored {
+		s.notify(ctx, notifier.TopicEventInbox)
 	}
 
 	return record, nil
@@ -253,6 +264,10 @@ func (s *Store) ProcessEvents(ctx context.Context, batchSize int) (domain.Proces
 		return domain.ProcessedEvents{}, fmt.Errorf("process events in transaction: %w", err)
 	}
 
+	if processed.Started > 0 || processed.Resumed > 0 {
+		s.notify(ctx, notifier.TopicRunQueue)
+	}
+
 	return processed, nil
 }
 
@@ -291,6 +306,10 @@ func (s *Store) ExpireWaits(ctx context.Context, batchSize int) (int, error) {
 	ids, err := s.queries.WaitExpire(ctx, s.db, int32(batchSize)) //nolint:gosec // A small batch size.
 	if err != nil {
 		return 0, fmt.Errorf("expire waits: %w", err)
+	}
+
+	if len(ids) > 0 {
+		s.notify(ctx, notifier.TopicRunQueue)
 	}
 
 	return len(ids), nil

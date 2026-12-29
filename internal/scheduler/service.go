@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/runcoil/runcoil/internal/domain"
+	"github.com/runcoil/runcoil/internal/notifier"
 	"github.com/runcoil/runcoil/internal/store"
 )
 
@@ -89,7 +90,7 @@ func (c *Config) RegisterFlags(fs *pflag.FlagSet) {
 	fs.DurationVar(&c.TimeoutCheckInterval, "scheduler.timeout-check-interval", time.Second,
 		"How often attempts past their Task's timeout are cancelled, and cancels with no answer within run.cancel-grace end their Runs.")
 	fs.DurationVar(&c.EventProcessInterval, "scheduler.event-process-interval", 100*time.Millisecond,
-		"How often sent Events resume the Runs waiting for them, and waits past their timeout resume.")
+		"How often waits past their timeout resume, and sent Events are looked for. A new Event also wakes the server, so it is usually processed sooner.")
 	fs.DurationVar(&c.CancelGrace, "run.cancel-grace", 30*time.Second,
 		"How long a worker has to stop a cancelled handler before the server ends the Run itself.")
 	fs.IntVar(&c.MaxLostAttempts, "run.max-lost-attempts", 5,
@@ -167,6 +168,7 @@ type Service struct {
 	taskStore      store.TaskStore
 	sessionStore   store.SessionStore
 	partitionStore store.PartitionStore
+	notifier       notifier.Notifier
 	canceller      Canceller
 
 	running  atomic.Bool
@@ -186,6 +188,7 @@ func New(
 	taskStore store.TaskStore,
 	sessionStore store.SessionStore,
 	partitionStore store.PartitionStore,
+	n notifier.Notifier,
 	canceller Canceller,
 ) *Service {
 	return &Service{
@@ -196,6 +199,7 @@ func New(
 		taskStore:      taskStore,
 		sessionStore:   sessionStore,
 		partitionStore: partitionStore,
+		notifier:       n,
 		canceller:      canceller,
 		stopped:        make(chan struct{}),
 	}
@@ -252,9 +256,16 @@ func (s *Service) createPartitions(ctx context.Context) error {
 }
 
 // Run does each job on its own ticker until Stop is called or ctx ends. Each job runs one
-// batch per tick, so Stop is seen within one batch, and a backlog in one job never holds
-// up the others.
+// batch at a time, so a backlog in one job never holds up the others.
 func (s *Service) Run(ctx context.Context) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	sent, err := s.notifier.Subscribe(ctx, notifier.TopicEventInbox)
+	if err != nil {
+		return fmt.Errorf("subscribe to the event inbox: %w", err)
+	}
+
 	s.startedAt = time.Now()
 	s.running.Store(true)
 	defer s.running.Store(false)
@@ -311,6 +322,8 @@ func (s *Service) Run(ctx context.Context) error {
 		case <-events.C:
 			s.processEvents(ctx)
 			s.expireWaits(ctx)
+		case <-sent:
+			s.processEvents(ctx)
 		case <-staleTasks.C:
 			s.archiveStaleTasks(ctx)
 		}
@@ -548,8 +561,7 @@ func (s *Service) finalizeUnackedCancels(ctx context.Context) {
 }
 
 // processEvents starts the triggered Runs and resumes the waiting Runs of one batch of sent
-// Events. A failed batch is
-// tried again at the next tick.
+// Events.
 func (s *Service) processEvents(ctx context.Context) {
 	processed, err := s.runStore.ProcessEvents(ctx, batchSize)
 	if err != nil {

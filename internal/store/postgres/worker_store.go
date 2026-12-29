@@ -9,6 +9,7 @@ import (
 	"uuid"
 
 	"github.com/runcoil/runcoil/internal/domain"
+	"github.com/runcoil/runcoil/internal/notifier"
 	"github.com/runcoil/runcoil/internal/store"
 	"github.com/runcoil/runcoil/internal/store/postgres/gen"
 )
@@ -248,6 +249,10 @@ func (s *Store) AttachStream(ctx context.Context, params domain.AttachStreamPara
 		return domain.AttachStreamResult{}, fmt.Errorf("attach stream in transaction: %w", err)
 	}
 
+	if result.Requeued > 0 {
+		s.notify(ctx, notifier.TopicRunQueue)
+	}
+
 	return result, nil
 }
 
@@ -408,6 +413,10 @@ func (s *Store) Deregister(ctx context.Context, workerID uuid.UUID) (domain.Rele
 		return domain.ReleasedLeases{}, fmt.Errorf("deregister in transaction: %w", err)
 	}
 
+	if released.Requeued > 0 {
+		s.notify(ctx, notifier.TopicRunQueue)
+	}
+
 	return released, nil
 }
 
@@ -450,6 +459,10 @@ func (s *Store) EndDeadWorkers(ctx context.Context, ttl time.Duration, maxLost, 
 	})
 	if err != nil {
 		return domain.DeadWorkers{}, fmt.Errorf("end dead workers in transaction: %w", err)
+	}
+
+	if dead.Requeued > 0 {
+		s.notify(ctx, notifier.TopicRunQueue)
 	}
 
 	return dead, nil

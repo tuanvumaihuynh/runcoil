@@ -13,6 +13,8 @@ import (
 	"github.com/spf13/pflag"
 )
 
+const defaultPoolerPort = 6432
+
 // PoolerConfig is the address of a pooler in transaction mode. An empty host means none.
 type PoolerConfig struct {
 	Host     string
@@ -26,7 +28,7 @@ type PoolerConfig struct {
 // RegisterFlags declares every key with its default and help text.
 func (c *PoolerConfig) RegisterFlags(fs *pflag.FlagSet) {
 	fs.StringVar(&c.Host, "postgres.pooler-host", "", "Host of a pooler in transaction mode, such as PgBouncer. Empty for none.")
-	fs.IntVar(&c.Port, "postgres.pooler-port", 6432, "Port of the pooler.")
+	fs.IntVar(&c.Port, "postgres.pooler-port", defaultPoolerPort, "Port of the pooler.")
 	fs.StringVar(&c.User, "postgres.pooler-user", "", "User at the pooler. Empty for postgres.user.")
 	fs.StringVar(&c.Password, "postgres.pooler-password", "", "Password at the pooler. Empty for postgres.password.")
 	fs.StringVar(&c.DB, "postgres.pooler-db", "", "Name of the database at the pooler. Empty for postgres.db.")
@@ -36,7 +38,7 @@ func (c *PoolerConfig) RegisterFlags(fs *pflag.FlagSet) {
 // Validate checks the configuration.
 func (c *PoolerConfig) Validate() error {
 	if !c.Enabled() {
-		if c.User != "" || c.Password != "" || c.DB != "" || c.SSLMode != "" {
+		if c.Port != defaultPoolerPort || c.User != "" || c.Password != "" || c.DB != "" || c.SSLMode != "" {
 			return errors.New("pooler host is required when another pooler setting is set")
 		}
 

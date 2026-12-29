@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -24,6 +25,7 @@ func TestPoolerConfigValidate(t *testing.T) {
 		cfg  PoolerConfig
 		want string
 	}{
+		{name: "port without a host", cfg: PoolerConfig{Port: 6433}, want: "pooler host is required when another pooler setting is set"},
 		{name: "user without a host", cfg: PoolerConfig{Port: 6432, User: "app"}, want: "pooler host is required when another pooler setting is set"},
 		{name: "password without a host", cfg: PoolerConfig{Port: 6432, Password: "secret"}, want: "pooler host is required when another pooler setting is set"},
 		{name: "db without a host", cfg: PoolerConfig{Port: 6432, DB: "app"}, want: "pooler host is required when another pooler setting is set"},
@@ -77,6 +79,34 @@ func TestPoolerSettingsWin(t *testing.T) {
 	assert.Equal(t, "pooler-password", got.ConnConfig.Password)
 	assert.Equal(t, "pooler-db", got.ConnConfig.Database)
 	assert.Nil(t, got.ConnConfig.TLSConfig)
+}
+
+func TestWithConnConnectsDirectly(t *testing.T) {
+	client := NewClient(lazyPool(t, 1), lazyPool(t, 2))
+
+	_, err := client.Exec(t.Context(), "SELECT 1")
+	require.ErrorContains(t, err, "127.0.0.1:1 ")
+
+	err = client.WithConn(t.Context(), func(DB) error { return nil })
+	require.ErrorContains(t, err, "127.0.0.1:2 ")
+}
+
+// lazyPool is a pool to a port where nothing listens. The error of a query names the port.
+func lazyPool(t *testing.T, port int) *pgxpool.Pool {
+	t.Helper()
+
+	cfg := validConfig()
+	cfg.Host = "127.0.0.1"
+	cfg.Port = port
+
+	pgConf, err := poolConfig(cfg)
+	require.NoError(t, err)
+
+	pool, err := pgxpool.NewWithConfig(t.Context(), pgConf)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+
+	return pool
 }
 
 func TestPoolerPreparesNoNamedStatement(t *testing.T) {

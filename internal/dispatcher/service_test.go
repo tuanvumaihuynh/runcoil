@@ -58,6 +58,10 @@ type fakeWorkerStore struct {
 	store.WorkerStore
 }
 
+func (fakeWorkerStore) ListPendingCancels(context.Context, uuid.UUID) ([]domain.LeaseCancel, error) {
+	return nil, nil
+}
+
 func (fakeWorkerStore) BeatDispatcher(context.Context, uuid.UUID) error { return nil }
 
 // flushStore keeps the heartbeats each flush writes.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -24,13 +25,31 @@ func TestIntegrationTimeoutCancel(t *testing.T) {
 		lease := f.leasedRun(workerID)
 		f.exec(`UPDATE run_leases SET timeout_at = now() - interval '1 second' WHERE run_id = $1`, lease.RunID)
 
-		cancels, err := f.store.RequestTimeoutCancels(ctx, 500)
+		n, err := f.store.RequestTimeoutCancels(ctx, 500)
 		require.NoError(t, err)
-		assert.Equal(t, []domain.LeaseCancel{{WorkerID: workerID, Lease: lease}}, cancels)
+		assert.Equal(t, 1, n)
 
 		again, err := f.store.RequestTimeoutCancels(ctx, 500)
 		require.NoError(t, err)
-		assert.Empty(t, again)
+		assert.Zero(t, again)
+	})
+
+	t.Run("a pending cancel is listed for the dispatcher that holds the stream", func(t *testing.T) {
+		worker := f.worker()
+		lease := f.leasedRun(worker)
+		f.leasedRun(worker)
+		f.requestCancel(lease)
+
+		dispatcherID, streamID := uuid.NewV7(), uuid.NewV7()
+		f.exec(`UPDATE workers SET dispatcher_id = $2, stream_id = $3 WHERE id = $1`, worker, dispatcherID, streamID)
+
+		cancels, err := f.store.ListPendingCancels(ctx, dispatcherID)
+		require.NoError(t, err)
+		assert.Equal(t, []domain.LeaseCancel{{WorkerID: worker, StreamID: streamID, Lease: lease}}, cancels)
+
+		cancels, err = f.store.ListPendingCancels(ctx, uuid.NewV7())
+		require.NoError(t, err)
+		assert.Empty(t, cancels)
 	})
 
 	t.Run("an unanswered cancel ends the Run after the grace", func(t *testing.T) {

@@ -190,8 +190,7 @@ WHERE r.id = released.run_id
 RETURNING r.id;
 
 -- name: LeaseRequestTimeoutCancels :many
--- At most @batch_size attempts past their timeout get a pending cancel. The worker is
--- told after COMMIT.
+-- At most @batch_size attempts past their timeout get a pending cancel.
 WITH due AS (
     SELECT run_id
     FROM run_leases
@@ -204,7 +203,7 @@ UPDATE run_leases l
 SET cancel_reason = 'timeout', cancel_requested_at = now()
 FROM due
 WHERE l.run_id = due.run_id
-RETURNING l.run_id, l.lease_epoch, l.worker_id;
+RETURNING l.run_id;
 
 -- name: LeaseFinalizeUnackedCancels :many
 -- At most @batch_size attempts whose worker did not answer their cancel within @grace end
@@ -234,6 +233,15 @@ RETURNING r.id;
 SELECT run_id, lease_epoch
 FROM run_leases
 WHERE worker_id = @worker_id::uuid AND cancel_reason IS NOT NULL;
+
+-- name: LeaseListPendingCancelsByDispatcher :many
+SELECT l.run_id, l.lease_epoch, l.worker_id, w.stream_id::uuid AS stream_id
+FROM run_leases l
+JOIN workers w ON w.id = l.worker_id
+WHERE l.cancel_reason IS NOT NULL
+  AND w.dispatcher_id = @dispatcher_id::uuid
+  AND w.stream_id IS NOT NULL
+  AND w.ended_at IS NULL;
 
 -- name: LeaseSuspendSleep :one
 -- Ends the attempt: the Run sleeps in run_delayed until @duration has passed, and the

@@ -17,6 +17,9 @@ type WorkerStore interface {
 	FlushHeartbeats(ctx context.Context, ids []uuid.UUID, beats []time.Time) error
 	BeatDispatcher(ctx context.Context, id uuid.UUID) error
 	ClaimRuns(ctx context.Context, params domain.ClaimRunsParams) ([]domain.Assign, error)
+	// ListPendingCancels lists the cancels of the attempts whose workers have their stream
+	// on the dispatcher.
+	ListPendingCancels(ctx context.Context, dispatcherID uuid.UUID) ([]domain.LeaseCancel, error)
 	Deregister(ctx context.Context, workerID uuid.UUID) (domain.ReleasedLeases, error)
 	EndDeadWorkers(ctx context.Context, ttl time.Duration, maxLost, batchSize int) (domain.DeadWorkers, error)
 	ListLiveWorkers(ctx context.Context, params ListWorkersParams) ([]domain.WorkerRecord, error)

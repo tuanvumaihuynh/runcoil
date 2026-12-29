@@ -28,6 +28,11 @@ type streamStore struct {
 	attached func()
 	err      error
 	claim    func(domain.ClaimRunsParams) ([]domain.Assign, error)
+	cancels  []domain.LeaseCancel
+}
+
+func (f *streamStore) ListPendingCancels(context.Context, uuid.UUID) ([]domain.LeaseCancel, error) {
+	return f.cancels, nil
 }
 
 func (f *streamStore) AttachStream(_ context.Context, params domain.AttachStreamParams) (domain.AttachStreamResult, error) {
@@ -66,12 +71,12 @@ func newStream(workerID uuid.UUID, slots, free, buffer int) *stream {
 		slots:    slots,
 		out:      make(chan streamMessage, buffer),
 		ended:    make(chan struct{}),
-		held:     map[domain.Lease]struct{}{},
+		held:     map[domain.Lease]bool{},
 		taskIDs:  []uuid.UUID{uuid.New()},
 		attached: true,
 	}
 	for range slots - free {
-		st.held[assign().Lease] = struct{}{}
+		st.held[assign().Lease] = false
 	}
 
 	return st
@@ -187,7 +192,7 @@ func TestAFreedSlotWakesTheClaim(t *testing.T) {
 	newAttaching := func(s *Service) *stream {
 		st := newStream(uuid.New(), 1, 1, 1)
 		st.attached = false
-		st.held[held] = struct{}{}
+		st.held[held] = false
 		s.put(st)
 
 		return st
@@ -197,7 +202,7 @@ func TestAFreedSlotWakesTheClaim(t *testing.T) {
 		s := newStreamService(t, nil)
 		st := newAttaching(s)
 
-		s.finishAttach(st, nil)
+		s.finishAttach(st, domain.AttachStreamResult{})
 		assert.Empty(t, s.freed, "no slot is free")
 
 		s.release(st.workerID, held)
@@ -206,7 +211,7 @@ func TestAFreedSlotWakesTheClaim(t *testing.T) {
 
 	t.Run("a worker that attaches with a free slot", func(t *testing.T) {
 		s := newStreamService(t, nil)
-		s.finishAttach(newAttaching(s), []domain.Lease{held})
+		s.finishAttach(newAttaching(s), domain.AttachStreamResult{NotHeld: []domain.Lease{held}})
 		assert.Len(t, s.freed, 1)
 	})
 
@@ -410,6 +415,7 @@ func TestListen(t *testing.T) {
 	s.mu.Lock()
 	st := s.streams[worker.ID]
 	free := st.free()
+	store.cancels = []domain.LeaseCancel{{WorkerID: worker.ID, StreamID: st.id, Lease: held}}
 	_, holdsHeld := st.held[held]
 	s.mu.Unlock()
 
@@ -417,6 +423,8 @@ func TestListen(t *testing.T) {
 	assert.Equal(t, 1, freeAfterRelease, "an attempt that ends during the attach frees its slot")
 	assert.Empty(t, claimableInAttach, "a claim before the attach commits would be fenced")
 	assert.Len(t, s.claimable(), 1)
+	s.sendCancels(context.Background())
+	assert.Empty(t, st.out, "the attach already told the worker")
 	assert.Equal(t, 2, free, "the held attempt takes a slot, the lost one does not")
 	assert.True(t, holdsHeld)
 	assert.Equal(t, 5, store.maxLost, "unknown leases count toward the lost cap")
@@ -456,27 +464,48 @@ func TestListenDropsOnlyItsOwnStreamWhenTheAttachFails(t *testing.T) {
 }
 
 func TestSendCancels(t *testing.T) {
-	s := newStreamService(t, nil)
-	st := newStream(uuid.New(), 2, 1, 2)
+	lease := domain.Lease{RunID: uuid.New(), Epoch: 4}
+	st := newStream(uuid.New(), 2, 2, 2)
+	st.held[lease] = false
+	f := &streamStore{cancels: []domain.LeaseCancel{
+		{WorkerID: st.workerID, StreamID: st.id, Lease: lease},
+		{WorkerID: st.workerID, StreamID: st.id, Lease: assign().Lease},
+		{WorkerID: uuid.New(), StreamID: uuid.New(), Lease: assign().Lease},
+	}}
+	s := newStreamService(t, f)
 	s.put(st)
 
-	lease := domain.Lease{RunID: uuid.New(), Epoch: 4}
-	s.SendCancels(context.Background(), []domain.LeaseCancel{
-		{WorkerID: st.workerID, Lease: lease},
-		{WorkerID: uuid.New(), Lease: domain.Lease{RunID: uuid.New(), Epoch: 1}},
-	})
+	s.sendCancels(context.Background())
+	s.sendCancels(context.Background())
 
-	require.Len(t, st.out, 1)
+	require.Len(t, st.out, 1, "a held attempt is told once")
 	assert.Equal(t, &lease, (<-st.out).TimedOut)
 	assert.Equal(t, 1, st.free(), "the slot stays taken until the attempt ends")
+
+	newer := newStream(st.workerID, 2, 2, 2)
+	newer.held[lease] = false
+	s.put(newer)
+	s.sendCancels(context.Background())
+	assert.Empty(t, newer.out, "the cancel is for the older stream")
+
+	f.cancels[0].StreamID = newer.id
+	newer.attached = false
+	s.sendCancels(context.Background())
+	assert.Empty(t, newer.out, "the attach tells the worker")
+
+	newer.attached = true
+	s.sendCancels(context.Background())
+	assert.Len(t, newer.out, 1)
 }
 
 func TestSendCancelsEndsTheStreamWhenItsBufferIsFull(t *testing.T) {
-	s := newStreamService(t, nil)
 	st := newStream(uuid.New(), 1, 1, 0)
+	lease := assign().Lease
+	st.held[lease] = false
+	s := newStreamService(t, &streamStore{cancels: []domain.LeaseCancel{{WorkerID: st.workerID, StreamID: st.id, Lease: lease}}})
 	s.put(st)
 
-	s.SendCancels(context.Background(), []domain.LeaseCancel{{WorkerID: st.workerID, Lease: assign().Lease}})
+	s.sendCancels(context.Background())
 
 	assert.True(t, isEnded(st))
 }

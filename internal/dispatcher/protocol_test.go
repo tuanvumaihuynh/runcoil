@@ -64,7 +64,7 @@ func (f *fakeRunStore) FinishRun(_ context.Context, _ uuid.UUID, _ domain.Lease,
 
 // heldStream returns a one-slot stream of workerID that holds lease.
 func heldStream(workerID uuid.UUID, lease domain.Lease) *stream {
-	return &stream{id: uuid.New(), workerID: workerID, slots: 1, held: map[domain.Lease]struct{}{lease: {}}}
+	return &stream{id: uuid.New(), workerID: workerID, slots: 1, held: map[domain.Lease]bool{lease: false}}
 }
 
 func retryService(jitter float64, runStore store.RunStore) *Service {

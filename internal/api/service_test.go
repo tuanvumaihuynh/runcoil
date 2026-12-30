@@ -40,7 +40,7 @@ func newTestService(t *testing.T, db *fakePinger) *Service {
 	checks := healthutil.New()
 	checks.Add("postgres", db.Ping)
 
-	s, err := New(Config{Port: 8080}, slog.New(slog.DiscardHandler), checks, nil, nil, nil, nil, nil, nil, nil)
+	s, err := New(Config{Port: 8080}, slog.New(slog.DiscardHandler), checks, nil, nil, nil, nil, nil, nil, nil, http.NotFoundHandler())
 	require.NoError(t, err)
 
 	return s
@@ -172,7 +172,7 @@ func TestStopBeforeRun(t *testing.T) {
 }
 
 func TestRunListenError(t *testing.T) {
-	s, err := New(Config{Port: 70000}, slog.New(slog.DiscardHandler), healthutil.New(), nil, nil, nil, nil, nil, nil, nil)
+	s, err := New(Config{Port: 70000}, slog.New(slog.DiscardHandler), healthutil.New(), nil, nil, nil, nil, nil, nil, nil, http.NotFoundHandler())
 	require.NoError(t, err)
 
 	assert.ErrorContains(t, s.Run(context.Background()), "listen")
@@ -192,4 +192,14 @@ func TestSwagger(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestUnknownAPIPathsAreNotTheDashboard(t *testing.T) {
+	h := newAPIServer(t, &fakeAccountService{user: testUser})
+
+	rec := do(t, h, call{method: http.MethodGet, path: "/api/v1/nothing"})
+
+	assert.Equal(t, http.StatusNotFound, rec.Code)
+	code, _ := decodeError(t, rec)
+	assert.Equal(t, "not_found", code)
 }

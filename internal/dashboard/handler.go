@@ -1,13 +1,20 @@
-package api
+package dashboard
 
 import (
 	"io/fs"
 	"net/http"
 	"path"
 	"strings"
+
+	"github.com/runcoil/runcoil/ui"
 )
 
-func uiHandler(dist fs.FS) http.Handler {
+// Handler serves the built dashboard, with index.html for the paths of its own routes.
+func Handler() http.Handler {
+	return handler(ui.Dist())
+}
+
+func handler(dist fs.FS) http.Handler {
 	files := http.FileServerFS(dist)
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

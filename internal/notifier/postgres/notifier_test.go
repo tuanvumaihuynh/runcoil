@@ -1,10 +1,12 @@
 package postgres
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -229,6 +231,28 @@ func TestStopSendsAtMostOnceMore(t *testing.T) {
 			assert.LessOrEqual(t, len(f.sent()), 2)
 		})
 	}
+}
+
+func TestAFailingSendIsLoggedOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var logs bytes.Buffer
+		n := newTestNotifier(newFakeChannels())
+		n.logger = slog.New(slog.NewTextHandler(&logs, nil))
+		n.notifyOthers = func(context.Context, []notifier.Topic) error { return errors.New("down") }
+		go func() { _ = n.Run(t.Context()) }()
+
+		for range 3 {
+			require.NoError(t, n.Notify(t.Context(), notifier.TopicRunQueue))
+			time.Sleep(time.Second)
+			// A signal merged into the send before it leaves a wake with nothing pending.
+			n.wake <- struct{}{}
+			time.Sleep(time.Second)
+		}
+		n.Stop()
+		synctest.Wait()
+
+		assert.Equal(t, 1, strings.Count(logs.String(), "other servers not notified"))
+	})
 }
 
 func TestReceiveWakesOnlyForOtherServers(t *testing.T) {

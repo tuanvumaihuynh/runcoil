@@ -153,11 +153,13 @@ func (n *Notifier) send(ctx context.Context) {
 
 		stopping := n.isStopping() || ctx.Err() != nil
 
-		err := n.sendPending(ctx)
-		if err != nil && !failing {
-			n.logger.WarnContext(ctx, "other servers not notified, they find new work when they next look", slog.Any("error", err))
+		if topics := n.takePending(); len(topics) > 0 {
+			err := n.sendTopics(ctx, topics)
+			if err != nil && !failing {
+				n.logger.WarnContext(ctx, "other servers not notified, they find new work when they next look", slog.Any("error", err))
+			}
+			failing = err != nil
 		}
-		failing = err != nil
 
 		if stopping {
 			return
@@ -171,16 +173,17 @@ func (n *Notifier) send(ctx context.Context) {
 	}
 }
 
-func (n *Notifier) sendPending(ctx context.Context) error {
+func (n *Notifier) takePending() []notifier.Topic {
 	n.pendingMu.Lock()
+	defer n.pendingMu.Unlock()
+
 	topics := slices.Collect(maps.Keys(n.pending))
 	clear(n.pending)
-	n.pendingMu.Unlock()
 
-	if len(topics) == 0 {
-		return nil
-	}
+	return topics
+}
 
+func (n *Notifier) sendTopics(ctx context.Context, topics []notifier.Topic) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sendTimeout)
 	defer cancel()
 

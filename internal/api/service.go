@@ -249,9 +249,5 @@ func (s *Service) ready(ctx context.Context) error {
 	default:
 	}
 
-	if err := s.checks.Ready(ctx); err != nil {
-		return fmt.Errorf("checks: %w", err)
-	}
-
-	return nil
+	return s.checks.Ready(ctx)
 }

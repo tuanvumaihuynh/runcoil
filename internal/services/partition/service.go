@@ -93,9 +93,5 @@ func (s *Service) DropExpired(ctx context.Context, maxAge time.Duration) error {
 		s.logger.InfoContext(ctx, "expired partitions kept for unfinished work", slog.Any("partitions", res.Kept))
 	}
 
-	if err != nil {
-		return fmt.Errorf("drop expired partitions: %w", err)
-	}
-
-	return nil
+	return err
 }

@@ -9,6 +9,7 @@ import (
 	"github.com/runcoil/runcoil/internal/api"
 	"github.com/runcoil/runcoil/internal/dispatcher"
 	"github.com/runcoil/runcoil/internal/log"
+	"github.com/runcoil/runcoil/internal/notifier"
 	"github.com/runcoil/runcoil/internal/scheduler"
 	"github.com/runcoil/runcoil/internal/services/account"
 	runservice "github.com/runcoil/runcoil/internal/services/run"
@@ -21,6 +22,7 @@ type Config struct {
 	AutoMigrate bool
 	Log         log.Config
 	Postgres    postgres.Config
+	Notifier    notifier.Config
 	API         api.Config
 	Dispatcher  dispatcher.Config
 	Scheduler   scheduler.Config
@@ -34,6 +36,7 @@ func (c *Config) RegisterFlags(fs *pflag.FlagSet) {
 	fs.BoolVar(&c.AutoMigrate, "auto-migrate", false, "Apply the pending migrations at boot.")
 	c.Log.RegisterFlags(fs)
 	c.Postgres.RegisterFlags(fs)
+	c.Notifier.RegisterFlags(fs)
 	c.API.RegisterFlags(fs)
 	c.Dispatcher.RegisterFlags(fs)
 	c.Scheduler.RegisterFlags(fs)
@@ -50,6 +53,10 @@ func (c *Config) Validate() error {
 
 	if err := c.Postgres.Validate(); err != nil {
 		return fmt.Errorf("postgres: %w", err)
+	}
+
+	if err := c.Notifier.Validate(); err != nil {
+		return fmt.Errorf("notifier: %w", err)
 	}
 
 	if err := c.API.Validate(); err != nil {

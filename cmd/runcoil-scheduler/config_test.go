@@ -6,7 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/runcoil/runcoil/internal/configtest"
+	"github.com/runcoil/runcoil/pkg/configtest"
 )
 
 func TestValidateNamesTheSection(t *testing.T) {

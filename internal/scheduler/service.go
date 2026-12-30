@@ -12,7 +12,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/runcoil/runcoil/internal/notifier"
-	"github.com/runcoil/runcoil/internal/services/partition"
+	"github.com/runcoil/runcoil/internal/services"
 	"github.com/runcoil/runcoil/internal/store"
 )
 
@@ -166,7 +166,7 @@ type Service struct {
 	workerStore      store.WorkerStore
 	taskStore        store.TaskStore
 	sessionStore     store.SessionStore
-	partitionService *partition.Service
+	partitionService services.PartitionService
 	notifier         notifier.Notifier
 
 	running  atomic.Bool
@@ -185,7 +185,7 @@ func New(
 	workerStore store.WorkerStore,
 	taskStore store.TaskStore,
 	sessionStore store.SessionStore,
-	partitionService *partition.Service,
+	partitionService services.PartitionService,
 	n notifier.Notifier,
 ) *Service {
 	return &Service{

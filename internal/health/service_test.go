@@ -7,8 +7,8 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -49,17 +49,60 @@ func TestServiceServesUntilStop(t *testing.T) {
 }
 
 func TestNotReadyWhenStoppedDuringTheChecks(t *testing.T) {
-	checks := healthutil.New()
-	s := New(Config{}, slog.New(slog.DiscardHandler), checks)
-	checks.Add("part", func(context.Context) error {
-		s.Stop()
-		return nil
-	})
+	tests := []struct {
+		name string
+		stop func(s *Service, cancel context.CancelFunc)
+	}{
+		{name: "stop", stop: func(s *Service, _ context.CancelFunc) { s.Stop() }},
+		{name: "context", stop: func(_ *Service, cancel context.CancelFunc) { cancel() }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			checking, release := make(chan struct{}), make(chan struct{})
+			checks := healthutil.New()
+			checks.Add("part", func(context.Context) error {
+				close(checking)
+				<-release
 
-	mux := http.NewServeMux()
-	Register(mux, s.logger, s.ready)
-	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+				return nil
+			})
+			s := New(Config{}, slog.New(slog.DiscardHandler), checks)
 
-	assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			done := make(chan error, 1)
+			go func() { done <- s.serve(ctx, listener) }()
+
+			status := make(chan int, 1)
+			go func() {
+				res, err := http.Get("http://" + listener.Addr().String() + "/readyz")
+				if err != nil {
+					status <- 0
+					return
+				}
+
+				_ = res.Body.Close()
+				status <- res.StatusCode
+			}()
+
+			<-checking
+			tt.stop(s, cancel)
+			assert.Eventually(t, func() bool {
+				conn, err := net.Dial("tcp", listener.Addr().String())
+				if err == nil {
+					_ = conn.Close()
+				}
+
+				return err != nil
+			}, time.Second, time.Millisecond)
+			close(release)
+
+			assert.Equal(t, http.StatusServiceUnavailable, <-status)
+			require.NoError(t, <-done)
+		})
+	}
 }

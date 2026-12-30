@@ -105,7 +105,8 @@ The server listens on two ports:
 
 `runcoil-api`, `runcoil-dispatcher` and `runcoil-scheduler` in `cmd/` run one part each.
 The last two answer the health checks on `health.port`, `8081`. `runcoil-ui` serves the
-built dashboard on `ui.port`, `3000`, and passes `/api` on to `ui.api-url`.
+built dashboard on `ui.port`, `3000`, and passes `/api` on to `ui.api-url`. Run
+`task ui:install` and `task ui:build` before you build it.
 
 ## Configuration
 

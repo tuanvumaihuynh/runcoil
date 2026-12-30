@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -36,6 +37,12 @@ func TestValidate(t *testing.T) {
 		{apiURL: "http://api/v1"},
 		{apiURL: "http://api?x=1"},
 		{apiURL: "http://user:secret@api"},
+		{apiURL: "http://[::1]:8080", valid: true},
+		{apiURL: "http://api/"},
+		{apiURL: "http://:8080"},
+		{apiURL: "http://api:"},
+		{apiURL: "http://api:0"},
+		{apiURL: "http://api:65536"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.apiURL, func(t *testing.T) {
@@ -113,4 +120,46 @@ func TestNotReadyWhenStopped(t *testing.T) {
 	s.handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
 
 	assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
+}
+
+func TestARequestToTheAPIIsBounded(t *testing.T) {
+	const timeout = 100 * time.Millisecond
+
+	release := make(chan struct{})
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/stalled-answer" {
+			w.WriteHeader(http.StatusOK)
+			_ = http.NewResponseController(w).Flush()
+		}
+
+		<-release
+	}))
+	defer api.Close()
+	defer close(release)
+
+	s, err := New(Config{Port: 3000, APIURL: api.URL}, slog.New(slog.DiscardHandler))
+	require.NoError(t, err)
+	s.apiTimeout = timeout
+
+	dashboard := httptest.NewServer(s.handler())
+	defer dashboard.Close()
+
+	client := &http.Client{Timeout: 5 * time.Second}
+
+	t.Run("no answer", func(t *testing.T) {
+		res, err := client.Get(dashboard.URL + "/api/no-answer")
+		require.NoError(t, err)
+		defer res.Body.Close()
+
+		assert.Equal(t, http.StatusBadGateway, res.StatusCode)
+	})
+
+	t.Run("stalled answer", func(t *testing.T) {
+		res, err := client.Get(dashboard.URL + "/api/stalled-answer")
+		require.NoError(t, err)
+		defer res.Body.Close()
+
+		_, err = io.ReadAll(res.Body)
+		assert.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	})
 }

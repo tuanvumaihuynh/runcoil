@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -19,8 +21,8 @@ import (
 	"github.com/runcoil/runcoil/internal/health"
 )
 
-// The API gives an answer 10 seconds. The proxy waits a little longer, and a stop as long as
-// the slowest answer.
+// The API gives an answer 10 seconds. apiTimeout bounds a whole request to it, upload and
+// answer, and ends before writeTimeout, so that the error can still be written.
 const (
 	apiTimeout      = 12 * time.Second
 	writeTimeout    = 15 * time.Second
@@ -52,8 +54,12 @@ func (c *Config) Validate() error {
 
 func parseAPIURL(s string) (*url.URL, error) {
 	u, err := url.Parse(s)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || *u != (url.URL{Scheme: u.Scheme, Host: u.Host}) {
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || *u != (url.URL{Scheme: u.Scheme, Host: u.Host}) {
 		return nil, errors.New("api url must be http:// or https:// and a host, with nothing after it")
+	}
+
+	if port, err := strconv.Atoi(u.Port()); strings.HasSuffix(u.Host, ":") || u.Port() != "" && (err != nil || port < 1 || port > 65535) {
+		return nil, errors.New("port of the api url must be between 1 and 65535")
 	}
 
 	return u, nil
@@ -67,6 +73,8 @@ type Service struct {
 	files  http.Handler
 	apiURL *url.URL
 
+	apiTimeout time.Duration
+
 	stopped  chan struct{}
 	stopOnce sync.Once
 }
@@ -79,10 +87,13 @@ func New(cfg Config, logger *slog.Logger) (*Service, error) {
 	}
 
 	return &Service{
-		cfg:     cfg,
-		logger:  logger,
-		files:   Handler(),
-		apiURL:  apiURL,
+		cfg:    cfg,
+		logger: logger,
+		files:  Handler(),
+		apiURL: apiURL,
+
+		apiTimeout: apiTimeout,
+
 		stopped: make(chan struct{}),
 	}, nil
 }
@@ -162,14 +173,13 @@ func (s *Service) ready(context.Context) error {
 
 func (s *Service) proxy() http.Handler {
 	transport := &http.Transport{
-		DialContext:           (&net.Dialer{Timeout: 3 * time.Second}).DialContext,
-		TLSHandshakeTimeout:   3 * time.Second,
-		ResponseHeaderTimeout: apiTimeout,
-		IdleConnTimeout:       90 * time.Second,
-		MaxIdleConnsPerHost:   32,
+		DialContext:         (&net.Dialer{Timeout: 3 * time.Second}).DialContext,
+		TLSHandshakeTimeout: 3 * time.Second,
+		IdleConnTimeout:     90 * time.Second,
+		MaxIdleConnsPerHost: 32,
 	}
 
-	return &httputil.ReverseProxy{
+	proxy := &httputil.ReverseProxy{
 		Transport: transport,
 		ErrorLog:  slog.NewLogLogger(s.logger.Handler(), slog.LevelWarn),
 		Rewrite: func(r *httputil.ProxyRequest) {
@@ -178,11 +188,18 @@ func (s *Service) proxy() http.Handler {
 			r.Out.Host = r.In.Host
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			if r.Context().Err() == nil {
+			if !errors.Is(r.Context().Err(), context.Canceled) {
 				s.logger.WarnContext(r.Context(), "the api does not answer", slog.Any("error", err))
 			}
 
 			httperr.Write(w, http.StatusBadGateway, httperr.New(apperr.CodeInternal, "the API does not answer"))
 		},
 	}
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), s.apiTimeout)
+		defer cancel()
+
+		proxy.ServeHTTP(w, r.WithContext(ctx))
+	})
 }

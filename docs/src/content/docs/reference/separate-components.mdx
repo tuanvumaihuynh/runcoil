@@ -63,7 +63,7 @@ Give every binary the same environment variables. A binary ignores the variables
 
 Browsers need to reach only `runcoil-ui`. A proxy in front of it must keep the `Host` header, because the API refuses a change that comes from another origin.
 
-`/readyz` of `runcoil-ui` does not check the API. While the API is down, the pages still load and their requests get the status 502.
+`/readyz` of `runcoil-ui` does not check the API. While the API is down, the files of the dashboard still load, but its pages show an error, because their requests get the status 502.
 
 ### Health checks
 

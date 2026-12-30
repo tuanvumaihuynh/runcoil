@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/runcoil/runcoil/internal/services"
 	"github.com/runcoil/runcoil/internal/store"
 )
 
@@ -20,6 +21,8 @@ const daysNeeded = 1
 // retryInterval is how often Prepare looks again for partitions that another server is
 // making.
 const retryInterval = 500 * time.Millisecond
+
+var _ services.PartitionService = (*Service)(nil)
 
 // Service keeps the daily partitions.
 type Service struct {

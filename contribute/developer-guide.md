@@ -104,7 +104,8 @@ The server listens on two ports:
   and the client API, `runcoil.v1.ClientService`, over HTTP/2 only
 
 `runcoil-api`, `runcoil-dispatcher` and `runcoil-scheduler` in `cmd/` run one part each.
-The last two answer the health checks on `health.port`, `8081`.
+The last two answer the health checks on `health.port`, `8081`. `runcoil-ui` serves the
+built dashboard on `ui.port`, `3000`, and passes `/api` on to `ui.api-url`.
 
 ## Configuration
 
@@ -123,4 +124,5 @@ Build the images from the root of the repository:
 docker build -f docker/runcoil/runcoil.dockerfile -t runcoil:local .
 docker build -f docker/runcoil/runcoil-migrate.dockerfile -t runcoil-migrate:local .
 docker build -f docker/runcoil/runcoil-component.dockerfile --build-arg COMPONENT=api -t runcoil-api:local .
+docker build -f docker/runcoil/runcoil-ui.dockerfile -t runcoil-ui:local .
 ```

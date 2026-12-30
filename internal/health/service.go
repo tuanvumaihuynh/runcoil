@@ -15,7 +15,9 @@ import (
 	"github.com/runcoil/runcoil/pkg/healthutil"
 )
 
-const shutdownTimeout = 5 * time.Second
+// shutdownTimeout is longer than the 5 seconds that Shutdown gives a connection with no
+// request yet.
+const shutdownTimeout = 10 * time.Second
 
 // Config is the configuration of the health checks of a process that serves no API.
 type Config struct {
@@ -63,7 +65,7 @@ func (s *Service) Run(ctx context.Context) error {
 
 func (s *Service) serve(ctx context.Context, listener net.Listener) error {
 	mux := http.NewServeMux()
-	Register(mux, s.logger, s.checks.Ready)
+	Register(mux, s.logger, s.ready)
 
 	srv := &http.Server{
 		Handler:           mux,
@@ -96,6 +98,20 @@ func (s *Service) serve(ctx context.Context, listener net.Listener) error {
 	}
 
 	return nil
+}
+
+// ready looks at stopped last, since a stop can come while the checks run.
+func (s *Service) ready(ctx context.Context) error {
+	if err := s.checks.Ready(ctx); err != nil {
+		return err
+	}
+
+	select {
+	case <-s.stopped:
+		return errors.New("shutting down")
+	default:
+		return nil
+	}
 }
 
 // Stop ends Run. It is safe to call more than once, and before Run.

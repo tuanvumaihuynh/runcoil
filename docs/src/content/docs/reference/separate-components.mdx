@@ -75,4 +75,4 @@ Browsers need to reach only `runcoil-ui`. A proxy in front of it must keep the `
 
 ## Connections to PostgreSQL
 
-Each process except `runcoil-ui` has a pool of its own, of up to `postgres.max-conns` connections. The dispatcher and the scheduler open one more to hear the others. One of each of the three opens up to 32 connections with the defaults. The scheduler needs only a few, so you can lower its `postgres.max-conns`.
+Each process except `runcoil-ui` has a pool of its own, of up to `postgres.max-conns` connections. The dispatcher and the scheduler open one more to hear the others, and the scheduler opens another while it makes and drops partitions. One of each of the three opens up to 33 connections with the defaults. The scheduler needs only a few, so you can lower its `postgres.max-conns`.

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -29,6 +30,8 @@ type fakeChannels struct {
 	lose      chan error
 	// drop ends every listen as soon as it is ready.
 	drop bool
+	// hang keeps every new listen from being ready.
+	hang atomic.Bool
 
 	mu      sync.Mutex
 	sends   []sent
@@ -63,6 +66,11 @@ func (f *fakeChannels) listen(ctx context.Context, params listenParams) error {
 
 	if f.listenErr != nil {
 		return f.listenErr
+	}
+
+	if f.hang.Load() {
+		<-ctx.Done()
+		return ctx.Err()
 	}
 
 	params.ready()
@@ -124,6 +132,15 @@ func subscribe(t *testing.T, n *Notifier, topic notifier.Topic) <-chan struct{} 
 	received(ch)
 
 	return ch
+}
+
+func connected(t *testing.T, n *Notifier) bool {
+	t.Helper()
+
+	ok, err := n.Connected(t.Context())
+	require.NoError(t, err)
+
+	return ok
 }
 
 func received(ch <-chan struct{}) bool {
@@ -296,16 +313,38 @@ func TestListenFollowsTheSubscribedTopics(t *testing.T) {
 	})
 }
 
+func TestListeningToANewTopicWakesTheOthersBeforeItConnects(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFakeChannels()
+		n := run(t, f)
+		runs := subscribe(t, n, notifier.TopicRunQueue)
+		received(runs)
+
+		f.hang.Store(true)
+		subscribe(t, n, notifier.TopicEventInbox)
+
+		assert.False(t, connected(t, n))
+		assert.True(t, received(runs))
+	})
+}
+
 func TestListenAgainAfterALostConnection(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newFakeChannels()
 		n := run(t, f)
 		ch := subscribe(t, n, notifier.TopicRunQueue)
 
+		assert.True(t, connected(t, n))
+
 		f.lose <- errors.New("lost")
+		synctest.Wait()
+		assert.False(t, connected(t, n))
+		assert.True(t, received(ch), "the subscribers learn that the connection is lost")
+
 		time.Sleep(2 * firstReconnectDelay)
 		synctest.Wait()
 
+		assert.True(t, connected(t, n))
 		assert.Len(t, f.listened(), 2)
 		assert.True(t, received(ch), "signals may have been missed while the connection was down")
 	})

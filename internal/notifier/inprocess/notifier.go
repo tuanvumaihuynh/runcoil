@@ -51,3 +51,7 @@ func (n *Notifier) Subscribe(ctx context.Context, topic notifier.Topic) (<-chan 
 
 	return ch, nil
 }
+
+func (n *Notifier) Connected(context.Context) (bool, error) {
+	return false, nil
+}

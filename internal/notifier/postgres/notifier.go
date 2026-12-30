@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 	"uuid"
 
@@ -46,6 +47,8 @@ type Notifier struct {
 	topics   map[notifier.Topic]struct{}
 	// relisten ends the current listenToOthers, so the next one has the topics added since.
 	relisten context.CancelFunc
+
+	connected atomic.Bool
 
 	stopped  chan struct{}
 	stopOnce sync.Once
@@ -111,6 +114,10 @@ func (n *Notifier) Subscribe(ctx context.Context, topic notifier.Topic) (<-chan 
 	}
 
 	return ch, nil
+}
+
+func (n *Notifier) Connected(context.Context) (bool, error) {
+	return n.connected.Load(), nil
 }
 
 // Run sends and receives until Stop is called or ctx ends. The signals still pending then
@@ -211,6 +218,7 @@ func (n *Notifier) listen(ctx context.Context) {
 				n.logger.InfoContext(ctx, "listening to the other servers", slog.Any("topics", topics))
 				readyAt = time.Now()
 				down = false
+				n.connected.Store(true)
 
 				for _, topic := range topics {
 					n.wakeLocal(ctx, topic)
@@ -222,6 +230,14 @@ func (n *Notifier) listen(ctx context.Context) {
 				}
 			},
 		})
+
+		// A subscriber that polls less often while connected must not finish a long wait.
+		if n.connected.Swap(false) {
+			for _, topic := range topics {
+				n.wakeLocal(ctx, topic)
+			}
+		}
+
 		if listenCtx.Err() != nil {
 			continue
 		}

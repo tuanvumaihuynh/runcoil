@@ -34,7 +34,10 @@ type fakeRunStore struct {
 	finalizes   int
 	grace       time.Duration
 	processes   int
-	waitExpires int
+	// eventBatches are the sizes ProcessEvents returns, one per call, then 0.
+	eventBatches []int
+	processErr   error
+	waitExpires  int
 	// keyBatches are the sizes DeleteExpiredIdempotencyKeys returns, one per call, then 0.
 	keyBatches []int
 	keyDeletes int
@@ -92,8 +95,18 @@ func (f *fakeRunStore) ProcessEvents(context.Context, int) (domain.ProcessedEven
 	defer f.mu.Unlock()
 
 	f.processes++
+	if f.processErr != nil {
+		return domain.ProcessedEvents{}, f.processErr
+	}
 
-	return domain.ProcessedEvents{}, nil
+	if len(f.eventBatches) == 0 {
+		return domain.ProcessedEvents{}, nil
+	}
+
+	n := f.eventBatches[0]
+	f.eventBatches = f.eventBatches[1:]
+
+	return domain.ProcessedEvents{Events: n}, nil
 }
 
 func (f *fakeRunStore) ExpireWaits(context.Context, int) (int, error) {
@@ -513,6 +526,54 @@ func TestASentEventIsProcessedBeforeTheNextTick(t *testing.T) {
 
 	require.NoError(t, n.Notify(t.Context(), notifier.TopicEventInbox))
 	require.Eventually(t, func() bool { return processes() == 2 }, time.Second, time.Millisecond, "after a wake-up")
+}
+
+func TestAFullBatchOfEventsIsFollowedAtOnce(t *testing.T) {
+	cfg := testConfig()
+	cfg.EventProcessInterval = time.Hour
+	runStore := &fakeRunStore{eventBatches: []int{batchSize, batchSize, 1}}
+	start(t, New(cfg, slog.New(slog.DiscardHandler), runStore, &fakeWorkerStore{}, &fakeTaskStore{}, &fakeSessionStore{}, &fakePartitionStore{}, inprocess.NewNotifier()))
+
+	require.Eventually(t, func() bool {
+		runStore.mu.Lock()
+		defer runStore.mu.Unlock()
+
+		return runStore.processes == 3
+	}, time.Second, time.Millisecond)
+}
+
+type connectedNotifier struct{ *inprocess.Notifier }
+
+func (connectedNotifier) Connected(context.Context) (bool, error) { return true, nil }
+
+func TestIdleSlowsTheEventsButNotTheWaits(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want int
+	}{
+		{name: "idle", want: 13},
+		{name: "failing", err: errors.New("down"), want: 101},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				cfg := testConfig()
+				cfg.EventProcessInterval = 100 * time.Millisecond
+				runStore := &fakeRunStore{processErr: tt.err}
+				s := New(cfg, slog.New(slog.DiscardHandler), runStore, &fakeWorkerStore{}, &fakeTaskStore{}, &fakeSessionStore{}, &fakePartitionStore{}, connectedNotifier{inprocess.NewNotifier()})
+				done := make(chan error, 1)
+				go func() { done <- s.Run(t.Context()) }()
+
+				time.Sleep(10*time.Second + time.Millisecond)
+				s.Stop()
+				require.NoError(t, <-done)
+
+				assert.Equal(t, tt.want, runStore.processes)
+				assert.Equal(t, 100, runStore.waitExpires)
+			})
+		})
+	}
 }
 
 func TestRunProcessesEventsAndExpiresWaits(t *testing.T) {

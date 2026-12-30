@@ -124,6 +124,8 @@ Build the images from the root of the repository:
 ```sh
 docker build -f docker/runcoil/runcoil.dockerfile -t runcoil:local .
 docker build -f docker/runcoil/runcoil-migrate.dockerfile -t runcoil-migrate:local .
-docker build -f docker/runcoil/runcoil-component.dockerfile --build-arg COMPONENT=api -t runcoil-api:local .
+docker build -f docker/runcoil/runcoil-api.dockerfile -t runcoil-api:local .
+docker build -f docker/runcoil/runcoil-dispatcher.dockerfile -t runcoil-dispatcher:local .
+docker build -f docker/runcoil/runcoil-scheduler.dockerfile -t runcoil-scheduler:local .
 docker build -f docker/runcoil/runcoil-ui.dockerfile -t runcoil-ui:local .
 ```

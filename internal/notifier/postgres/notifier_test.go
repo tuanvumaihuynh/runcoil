@@ -126,6 +126,15 @@ func subscribe(t *testing.T, n *Notifier, topic notifier.Topic) <-chan struct{} 
 	return ch
 }
 
+func connected(t *testing.T, n *Notifier) bool {
+	t.Helper()
+
+	ok, err := n.Connected(t.Context())
+	require.NoError(t, err)
+
+	return ok
+}
+
 func received(ch <-chan struct{}) bool {
 	select {
 	case <-ch:
@@ -302,10 +311,16 @@ func TestListenAgainAfterALostConnection(t *testing.T) {
 		n := run(t, f)
 		ch := subscribe(t, n, notifier.TopicRunQueue)
 
+		assert.True(t, connected(t, n))
+
 		f.lose <- errors.New("lost")
+		synctest.Wait()
+		assert.False(t, connected(t, n))
+
 		time.Sleep(2 * firstReconnectDelay)
 		synctest.Wait()
 
+		assert.True(t, connected(t, n))
 		assert.Len(t, f.listened(), 2)
 		assert.True(t, received(ch), "signals may have been missed while the connection was down")
 	})

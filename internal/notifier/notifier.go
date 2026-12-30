@@ -16,4 +16,6 @@ type Notifier interface {
 	Notify(ctx context.Context, topic Topic) error
 	// Subscribe returns a channel that already holds one signal, and receives until ctx ends.
 	Subscribe(ctx context.Context, topic Topic) (<-chan struct{}, error)
+	// Connected reports whether the signals of other servers arrive.
+	Connected(ctx context.Context) (bool, error)
 }

@@ -88,7 +88,7 @@ func (c RetryConfig) Policy() domain.RetryPolicy {
 // RegisterFlags declares every key with its default and help text.
 func (c *Config) RegisterFlags(fs *pflag.FlagSet) {
 	fs.IntVar(&c.Port, "dispatcher.port", 7070, "Port of the worker protocol and the client API, over HTTP/2.")
-	fs.DurationVar(&c.ClaimInterval, "dispatcher.claim-interval", 100*time.Millisecond, "How often the dispatcher looks for queued Runs for the workers with free slots. A new Run or a freed slot also wakes it, so a Run usually starts sooner.")
+	fs.DurationVar(&c.ClaimInterval, "dispatcher.claim-interval", 100*time.Millisecond, "How often the dispatcher looks for queued Runs for the workers with free slots. A new Run or a freed slot also wakes it, so a Run usually starts sooner. While it finds none and hears the other servers, it looks less often, down to once a second.")
 	fs.DurationVar(&c.HeartbeatInterval, "dispatcher.heartbeat-interval", 10*time.Second, "How often a worker sends a heartbeat, and the server a keepalive.")
 	fs.DurationVar(&c.WorkerTTL, "dispatcher.worker-ttl", 30*time.Second, "With no heartbeat for longer than this, a worker session ends.")
 	c.Retry.RegisterFlags(fs)
@@ -265,7 +265,7 @@ func (s *Service) loop(ctx context.Context, served <-chan error) error {
 		cancelling.Wait()
 	}()
 
-	claim := time.NewTicker(s.cfg.ClaimInterval)
+	claim := notifier.NewPollTimer(s.notifier, s.cfg.ClaimInterval)
 	defer claim.Stop()
 
 	flush := time.NewTicker(s.cfg.WorkerTTL / 3)
@@ -283,11 +283,13 @@ func (s *Service) loop(ctx context.Context, served <-chan error) error {
 		case err := <-served:
 			return fmt.Errorf("serve http: %w", err)
 		case <-claim.C:
-			s.claimAll(ctx)
+			claim.Next(ctx, s.claimAll(ctx))
 		case <-queued:
 			s.claimAll(ctx)
+			claim.Signal()
 		case <-s.freed:
 			s.claimAll(ctx)
+			claim.Signal()
 		case <-flush.C:
 			s.flushHeartbeats(ctx)
 			s.flushKeyUses(ctx)
@@ -342,10 +344,12 @@ func (s *Service) isStopping() bool {
 	}
 }
 
-// claimAll claims queued Runs for every stream with free slots and pushes them. A claim
-// that leaves slots free found no more Runs, so later streams with only those Tasks are
-// skipped.
-func (s *Service) claimAll(ctx context.Context) {
+// claimAll claims queued Runs for every stream with free slots and pushes them, and reports
+// whether there were any. After a claim that leaves slots free, later streams with only
+// those Tasks are skipped. That claim may have passed over Runs that another server had
+// locked, which a later claim finds.
+func (s *Service) claimAll(ctx context.Context) bool {
+	found := false
 	empty := make(map[uuid.UUID]struct{})
 	isEmpty := func(taskID uuid.UUID) bool {
 		_, ok := empty[taskID]
@@ -392,8 +396,11 @@ func (s *Service) claimAll(ctx context.Context) {
 			}
 		}
 
+		found = found || len(assigns) > 0
 		s.push(ctx, c.workerID, c.streamID, assigns)
 	}
+
+	return found
 }
 
 // flushHeartbeats writes the heartbeats received since the last flush.

@@ -15,7 +15,8 @@ import (
 	"github.com/runcoil/runcoil/internal/store"
 )
 
-// batchSize is how many Runs one tick of a job handles. More is left for the next tick.
+// batchSize is how many rows one tick of a job handles. More is left for the next tick, which
+// for Events comes at once.
 const batchSize = 500
 
 // workerBatchSize is how many dead worker sessions one tick of the reaper ends. Each may
@@ -89,7 +90,7 @@ func (c *Config) RegisterFlags(fs *pflag.FlagSet) {
 	fs.DurationVar(&c.TimeoutCheckInterval, "scheduler.timeout-check-interval", time.Second,
 		"How often attempts past their Task's timeout are cancelled, and cancels with no answer within run.cancel-grace end their Runs.")
 	fs.DurationVar(&c.EventProcessInterval, "scheduler.event-process-interval", 100*time.Millisecond,
-		"How often waits past their timeout resume, and sent Events are looked for. A new Event also wakes the server, so it is usually processed sooner.")
+		"How often waits past their timeout resume, and sent Events are looked for. A new Event also wakes the server, so it is usually processed sooner. While there are none and it hears the other servers, it looks for Events less often, down to once a second.")
 	fs.DurationVar(&c.CancelGrace, "run.cancel-grace", 30*time.Second,
 		"How long a worker has to stop a cancelled handler before the server ends the Run itself.")
 	fs.IntVar(&c.MaxLostAttempts, "run.max-lost-attempts", 5,
@@ -276,7 +277,10 @@ func (s *Service) Run(ctx context.Context) error {
 	timeouts := time.NewTicker(s.cfg.TimeoutCheckInterval)
 	defer timeouts.Stop()
 
-	events := time.NewTicker(s.cfg.EventProcessInterval)
+	waits := time.NewTicker(s.cfg.EventProcessInterval)
+	defer waits.Stop()
+
+	events := notifier.NewPollTimer(s.notifier, s.cfg.EventProcessInterval)
 	defer events.Stop()
 
 	staleTasks := time.NewTicker(staleTaskCheckInterval)
@@ -310,11 +314,21 @@ func (s *Service) Run(ctx context.Context) error {
 		case <-timeouts.C:
 			s.cancelTimedOutAttempts(ctx)
 			s.finalizeUnackedCancels(ctx)
-		case <-events.C:
-			s.processEvents(ctx)
+		case <-waits.C:
 			s.expireWaits(ctx)
+		case <-events.C:
+			n := s.processEvents(ctx)
+			if n == batchSize {
+				events.Fire()
+			} else {
+				events.Next(ctx, n > 0)
+			}
 		case <-sent:
-			s.processEvents(ctx)
+			if s.processEvents(ctx) == batchSize {
+				events.Fire()
+			} else {
+				events.Signal()
+			}
 		case <-staleTasks.C:
 			s.archiveStaleTasks(ctx)
 		}
@@ -549,15 +563,15 @@ func (s *Service) finalizeUnackedCancels(ctx context.Context) {
 }
 
 // processEvents starts the triggered Runs and resumes the waiting Runs of one batch of sent
-// Events.
-func (s *Service) processEvents(ctx context.Context) {
+// Events, and returns how many there were.
+func (s *Service) processEvents(ctx context.Context) int {
 	processed, err := s.runStore.ProcessEvents(ctx, batchSize)
 	if err != nil {
 		if ctx.Err() == nil {
 			s.logger.ErrorContext(ctx, "process events failed", slog.Any("error", err))
 		}
 
-		return
+		return 0
 	}
 
 	if processed.Events > 0 {
@@ -567,6 +581,8 @@ func (s *Service) processEvents(ctx context.Context) {
 			slog.Int("runs_resumed", processed.Resumed),
 		)
 	}
+
+	return processed.Events
 }
 
 // expireWaits resumes one batch of Runs whose wait timed out. A failed batch is tried again

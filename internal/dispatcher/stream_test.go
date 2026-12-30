@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 	"uuid"
 
@@ -344,6 +345,45 @@ func TestClaimAllAsksOnceForAnEmptyQueue(t *testing.T) {
 			assert.Equal(t, tt.want, claims)
 		})
 	}
+}
+
+type connectedNotifier struct{ *inprocess.Notifier }
+
+func (connectedNotifier) Connected(context.Context) (bool, error) { return true, nil }
+
+func TestIdleSlowsTheClaims(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var claims []time.Duration
+		start := time.Now()
+		s := newStreamService(t, &streamStore{claim: func(domain.ClaimRunsParams) ([]domain.Assign, error) {
+			claims = append(claims, time.Since(start))
+			if len(claims) == 6 {
+				return []domain.Assign{assign()}, nil
+			}
+
+			return nil, nil
+		}})
+		s.cfg.ClaimInterval = 100 * time.Millisecond
+		s.notifier = connectedNotifier{inprocess.NewNotifier()}
+		s.put(newStream(uuid.New(), 2, 2, 2))
+
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { done <- s.loop(ctx, nil) }()
+		time.Sleep(3300 * time.Millisecond)
+		synctest.Wait()
+		s.wakeClaim()
+		time.Sleep(150 * time.Millisecond)
+		cancel()
+		require.NoError(t, <-done)
+
+		const ms = time.Millisecond
+		assert.Equal(t, []time.Duration{
+			0, 100 * ms, 300 * ms, 700 * ms, 1500 * ms, 2500 * ms,
+			2600 * ms, 2800 * ms, 3200 * ms,
+			3300 * ms, 3400 * ms,
+		}, claims, "slower while idle, and back to the interval after a Run and after a freed slot")
+	})
 }
 
 func TestAQueuedRunIsClaimedBeforeTheNextTick(t *testing.T) {

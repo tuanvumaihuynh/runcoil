@@ -1,0 +1,34 @@
+log:
+  level: info
+  format: text
+
+postgres:
+  host: localhost
+  port: 5432
+  user: postgres
+  password: postgres
+  db: postgres
+  ssl_mode: disable
+  max_conns: 10
+  pooler_host: ""
+  pooler_port: 6432
+  pooler_user: ""
+  pooler_password: ""
+  pooler_db: ""
+  pooler_ssl_mode: ""
+
+api:
+  port: 8080
+  secure_cookie: false
+  swagger: false
+
+bootstrap:
+  admin_username: admin
+  admin_password: admin
+
+session:
+  max_lifetime: 720h0m0s
+  max_inactive: 168h0m0s
+
+idempotency:
+  window: 24h0m0s

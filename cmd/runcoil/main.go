@@ -58,37 +58,28 @@ func run() error {
 
 	logger := log.NewLogger(cfg.Log)
 
-	direct, err := postgres.NewPgxPool(ctx, cfg.Postgres)
+	pools, err := postgres.NewPools(ctx, cfg.Postgres, cfg.PostgresPooler)
 	if err != nil {
-		return fmt.Errorf("new pgx pool: %w", err)
+		return fmt.Errorf("connect to postgres: %w", err)
 	}
-	defer direct.Close()
-
-	pool := direct
-	if cfg.PostgresPooler.Enabled() {
-		pool, err = postgres.NewPoolerPool(ctx, cfg.Postgres, cfg.PostgresPooler)
-		if err != nil {
-			return fmt.Errorf("new pooler pool: %w", err)
-		}
-		defer pool.Close()
-	}
+	defer pools.Close()
 
 	if cfg.AutoMigrate {
 		logger.InfoContext(ctx, "running migrations")
 
-		if err := postgres.Migrate(direct); err != nil {
+		if err := postgres.Migrate(pools.Direct); err != nil {
 			return fmt.Errorf("run migrations: %w", err)
 		}
 	}
 
-	db := postgres.NewClient(pool, direct)
+	db := postgres.NewClient(pools.Main, pools.Direct)
 	queries := gen.Queries{}
 
 	manager := service.NewManager()
 
 	var wakeups notifier.Notifier = inprocess.NewNotifier()
 	if cfg.Notifier.Backend == notifier.BackendPostgres {
-		pgNotifier := notifierpostgres.NewNotifier(logger, pool, direct)
+		pgNotifier := notifierpostgres.NewNotifier(logger, pools.Main, pools.Direct)
 		manager.Add(pgNotifier.Run, pgNotifier.Stop)
 		wakeups = pgNotifier
 	}
@@ -135,7 +126,7 @@ func run() error {
 
 	// The API serves the health checks of the whole process, so the probes call one port.
 	checks := healthutil.New()
-	checks.Add("postgres", pool.Ping)
+	checks.Add("postgres", pools.Main.Ping)
 	checks.Add("dispatcher", dispatcherService.Ready)
 	checks.Add("scheduler", schedulerService.Ready)
 

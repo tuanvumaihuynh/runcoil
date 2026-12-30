@@ -90,8 +90,13 @@ func (c *Config) RegisterFlags(fs *pflag.FlagSet) {
 	fs.IntVar(&c.Port, "dispatcher.port", 7070, "Port of the worker protocol and the client API, over HTTP/2.")
 	fs.DurationVar(&c.ClaimInterval, "dispatcher.claim-interval", 100*time.Millisecond, "How often the dispatcher looks for queued Runs for the workers with free slots. A new Run or a freed slot also wakes it, so a Run usually starts sooner. While it finds none and hears the other servers, it looks less often, down to once a second.")
 	fs.DurationVar(&c.HeartbeatInterval, "dispatcher.heartbeat-interval", 10*time.Second, "How often a worker sends a heartbeat, and the server a keepalive.")
-	fs.DurationVar(&c.WorkerTTL, "dispatcher.worker-ttl", 30*time.Second, "With no heartbeat for longer than this, a worker session ends.")
+	RegisterWorkerTTL(fs, &c.WorkerTTL)
 	c.Retry.RegisterFlags(fs)
+}
+
+// RegisterWorkerTTL declares the one key of the section that the scheduler also needs.
+func RegisterWorkerTTL(fs *pflag.FlagSet, ttl *time.Duration) {
+	fs.DurationVar(ttl, "dispatcher.worker-ttl", 30*time.Second, "With no heartbeat for longer than this, a worker session ends.")
 }
 
 // Validate checks the configuration.

@@ -29,8 +29,9 @@ type stream struct {
 
 	// held is the attempts the worker runs on this stream: the ones it reported at the
 	// attach and still holds, and the ones pushed since. A worker's calls reach the server
-	// that holds its stream, so every attempt that ends passes through here.
-	held map[domain.Lease]struct{}
+	// that holds its stream, so every attempt that ends passes through here. The value is
+	// true once the worker was told to stop the attempt.
+	held map[domain.Lease]bool
 	// attached is set once the attach has committed. A claim before that would be fenced,
 	// and end the stream.
 	attached bool
@@ -81,10 +82,10 @@ func (s *Service) Listen(
 		slots:    worker.Slots,
 		out:      make(chan streamMessage, streamBuffer),
 		ended:    make(chan struct{}),
-		held:     make(map[domain.Lease]struct{}, len(running)),
+		held:     make(map[domain.Lease]bool, len(running)),
 	}
 	for _, l := range running {
-		st.held[l] = struct{}{}
+		st.held[l] = false
 	}
 
 	// The stream goes in the map while the worker row is locked, so the map follows the
@@ -105,7 +106,7 @@ func (s *Service) Listen(
 	}
 	defer s.drop(worker.ID, streamID)
 
-	free := s.finishAttach(st, attached.NotHeld)
+	free := s.finishAttach(st, attached)
 
 	s.logger.InfoContext(ctx, "stream attached",
 		slog.String("worker_id", worker.ID.String()),
@@ -192,13 +193,21 @@ func (s *Service) put(st *stream) {
 
 // finishAttach gives back the slots of the reported attempts the worker no longer holds,
 // opens the stream to claims, and returns how many slots are free.
-func (s *Service) finishAttach(st *stream, notHeld []domain.Lease) int {
+func (s *Service) finishAttach(st *stream, attached domain.AttachStreamResult) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	for _, l := range notHeld {
+	for _, l := range attached.NotHeld {
 		delete(st.held, l)
 	}
+
+	// pump sends these.
+	for _, l := range attached.TimedOut {
+		if _, ok := st.held[l]; ok {
+			st.held[l] = true
+		}
+	}
+
 	st.attached = true
 
 	free := st.free()
@@ -282,7 +291,7 @@ func (s *Service) push(ctx context.Context, workerID, streamID uuid.UUID, assign
 	for _, a := range assigns {
 		select {
 		case st.out <- streamMessage{Assign: &a}:
-			st.held[a.Lease] = struct{}{}
+			st.held[a.Lease] = false
 			s.logger.DebugContext(ctx, "run assigned",
 				slog.String("run_id", a.Lease.RunID.String()),
 				slog.Int64("epoch", a.Lease.Epoch),
@@ -301,29 +310,40 @@ func (s *Service) push(ctx context.Context, workerID, streamID uuid.UUID, assign
 	}
 }
 
-// SendCancels tells the workers to stop attempts that ran past their timeout. Only the
-// workers whose stream this server holds are told; any other learns of its cancel when its
-// stream attaches again, at its next call on the Run, or when the grace period ends the
-// Run. The slot stays taken until the attempt ends.
-func (s *Service) SendCancels(ctx context.Context, cancels []domain.LeaseCancel) {
+// sendCancels tells the workers on this server to stop the attempts with a pending cancel,
+// whichever server asked for it. The slot stays taken until the attempt ends.
+func (s *Service) sendCancels(ctx context.Context) {
+	cancels, err := s.workerStore.ListPendingCancels(ctx, s.id)
+	if err != nil {
+		if ctx.Err() == nil {
+			s.logger.ErrorContext(ctx, "list pending cancels failed", slog.Any("error", err))
+		}
+
+		return
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	for _, c := range cancels {
+		st, ok := s.streams[c.WorkerID]
+		if !ok || st.id != c.StreamID || !st.attached {
+			continue
+		}
+
+		if told, held := st.held[c.Lease]; !held || told {
+			continue
+		}
+
 		logger := s.logger.With(
 			slog.String("worker_id", c.WorkerID.String()),
 			slog.String("run_id", c.Lease.RunID.String()),
 			slog.Int64("epoch", c.Lease.Epoch),
 		)
 
-		st, ok := s.streams[c.WorkerID]
-		if !ok {
-			logger.DebugContext(ctx, "timeout cancel not sent: stream not on this server")
-			continue
-		}
-
 		select {
 		case st.out <- streamMessage{TimedOut: &c.Lease}:
+			st.held[c.Lease] = true
 			logger.InfoContext(ctx, "timeout cancel sent")
 		default:
 			logger.WarnContext(ctx, "stream buffer full, ending the stream")

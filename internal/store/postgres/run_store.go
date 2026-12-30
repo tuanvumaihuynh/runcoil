@@ -254,22 +254,18 @@ func (s *Store) FinishRun(ctx context.Context, workerID uuid.UUID, lease domain.
 }
 
 // RequestTimeoutCancels gives at most batchSize attempts past their timeout a pending
-// cancel, and returns them so that their workers are told.
-func (s *Store) RequestTimeoutCancels(ctx context.Context, batchSize int) ([]domain.LeaseCancel, error) {
-	rows, err := s.queries.LeaseRequestTimeoutCancels(ctx, s.db, int32(batchSize)) //nolint:gosec // A small batch size.
+// cancel, and returns how many.
+func (s *Store) RequestTimeoutCancels(ctx context.Context, batchSize int) (int, error) {
+	ids, err := s.queries.LeaseRequestTimeoutCancels(ctx, s.db, int32(batchSize)) //nolint:gosec // A small batch size.
 	if err != nil {
-		return nil, fmt.Errorf("request timeout cancels: %w", err)
+		return 0, fmt.Errorf("request timeout cancels: %w", err)
 	}
 
-	cancels := make([]domain.LeaseCancel, 0, len(rows))
-	for _, row := range rows {
-		cancels = append(cancels, domain.LeaseCancel{
-			WorkerID: row.WorkerID,
-			Lease:    domain.Lease{RunID: row.RunID, Epoch: row.LeaseEpoch},
-		})
+	if len(ids) > 0 {
+		s.notify(ctx, notifier.TopicCancel)
 	}
 
-	return cancels, nil
+	return len(ids), nil
 }
 
 // FinalizeUnackedCancels ends at most batchSize Runs whose worker did not answer their

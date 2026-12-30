@@ -24,6 +24,9 @@ import (
 // heartbeats to be written.
 const shutdownTimeout = 10 * time.Second
 
+// cancelInterval is how often the dispatcher looks for cancels with no signal.
+const cancelInterval = time.Second
+
 // Config is the port of the worker protocol, and the timing of the dispatcher and of the
 // worker sessions it holds.
 type Config struct {
@@ -249,6 +252,19 @@ func (s *Service) loop(ctx context.Context, served <-chan error) error {
 		return fmt.Errorf("subscribe to the run queue: %w", err)
 	}
 
+	cancelled, err := s.notifier.Subscribe(ctx, notifier.TopicCancel)
+	if err != nil {
+		return fmt.Errorf("subscribe to cancels: %w", err)
+	}
+
+	// On a goroutine of its own, so that a slow claim does not hold up a cancel.
+	var cancelling sync.WaitGroup
+	cancelling.Go(func() { s.cancelLoop(ctx, cancelled) })
+	defer func() {
+		cancel()
+		cancelling.Wait()
+	}()
+
 	claim := time.NewTicker(s.cfg.ClaimInterval)
 	defer claim.Stop()
 
@@ -280,6 +296,22 @@ func (s *Service) loop(ctx context.Context, served <-chan error) error {
 				s.logger.ErrorContext(ctx, "beat dispatcher failed", slog.Any("error", err))
 			}
 		}
+	}
+}
+
+func (s *Service) cancelLoop(ctx context.Context, cancelled <-chan struct{}) {
+	ticker := time.NewTicker(cancelInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		case <-cancelled:
+		}
+
+		s.sendCancels(ctx)
 	}
 }
 

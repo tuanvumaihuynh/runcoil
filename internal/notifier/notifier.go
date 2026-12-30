@@ -7,6 +7,7 @@ type Topic string
 const (
 	TopicRunQueue   Topic = "run_queue"
 	TopicEventInbox Topic = "event_inbox"
+	TopicCancel     Topic = "cancel"
 )
 
 // Notifier is best effort: a signal can be lost, repeated or merged with others.

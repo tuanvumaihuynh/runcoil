@@ -227,6 +227,48 @@ func (q *Queries) LeaseListPendingCancels(ctx context.Context, db DBTX, workerID
 	return items, nil
 }
 
+const leaseListPendingCancelsByDispatcher = `-- name: LeaseListPendingCancelsByDispatcher :many
+SELECT l.run_id, l.lease_epoch, l.worker_id, w.stream_id::uuid AS stream_id
+FROM run_leases l
+JOIN workers w ON w.id = l.worker_id
+WHERE l.cancel_reason IS NOT NULL
+  AND w.dispatcher_id = $1::uuid
+  AND w.stream_id IS NOT NULL
+  AND w.ended_at IS NULL
+`
+
+type LeaseListPendingCancelsByDispatcherRow struct {
+	RunID      uuid.UUID
+	LeaseEpoch int64
+	WorkerID   uuid.UUID
+	StreamID   uuid.UUID
+}
+
+func (q *Queries) LeaseListPendingCancelsByDispatcher(ctx context.Context, db DBTX, dispatcherID uuid.UUID) ([]LeaseListPendingCancelsByDispatcherRow, error) {
+	rows, err := db.Query(ctx, leaseListPendingCancelsByDispatcher, dispatcherID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []LeaseListPendingCancelsByDispatcherRow{}
+	for rows.Next() {
+		var i LeaseListPendingCancelsByDispatcherRow
+		if err := rows.Scan(
+			&i.RunID,
+			&i.LeaseEpoch,
+			&i.WorkerID,
+			&i.StreamID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const leaseLock = `-- name: LeaseLock :one
 SELECT l.project_id, l.retry_step_id, l.retry_count, l.cancel_reason, r.config
 FROM run_leases l
@@ -403,30 +445,23 @@ UPDATE run_leases l
 SET cancel_reason = 'timeout', cancel_requested_at = now()
 FROM due
 WHERE l.run_id = due.run_id
-RETURNING l.run_id, l.lease_epoch, l.worker_id
+RETURNING l.run_id
 `
 
-type LeaseRequestTimeoutCancelsRow struct {
-	RunID      uuid.UUID
-	LeaseEpoch int64
-	WorkerID   uuid.UUID
-}
-
-// At most @batch_size attempts past their timeout get a pending cancel. The worker is
-// told after COMMIT.
-func (q *Queries) LeaseRequestTimeoutCancels(ctx context.Context, db DBTX, batchSize int32) ([]LeaseRequestTimeoutCancelsRow, error) {
+// At most @batch_size attempts past their timeout get a pending cancel.
+func (q *Queries) LeaseRequestTimeoutCancels(ctx context.Context, db DBTX, batchSize int32) ([]uuid.UUID, error) {
 	rows, err := db.Query(ctx, leaseRequestTimeoutCancels, batchSize)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []LeaseRequestTimeoutCancelsRow{}
+	items := []uuid.UUID{}
 	for rows.Next() {
-		var i LeaseRequestTimeoutCancelsRow
-		if err := rows.Scan(&i.RunID, &i.LeaseEpoch, &i.WorkerID); err != nil {
+		var run_id uuid.UUID
+		if err := rows.Scan(&run_id); err != nil {
 			return nil, err
 		}
-		items = append(items, i)
+		items = append(items, run_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

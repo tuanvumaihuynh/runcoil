@@ -122,6 +122,7 @@ type FinishedRun struct {
 // LeaseCancel is an attempt the server asked its worker to stop.
 type LeaseCancel struct {
 	WorkerID uuid.UUID
+	StreamID uuid.UUID
 	Lease    Lease
 }
 

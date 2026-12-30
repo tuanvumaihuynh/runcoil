@@ -378,6 +378,24 @@ func (s *Store) listAssigns(ctx context.Context, leases []gen.LeaseClaimRow) ([]
 	return assigns, nil
 }
 
+func (s *Store) ListPendingCancels(ctx context.Context, dispatcherID uuid.UUID) ([]domain.LeaseCancel, error) {
+	rows, err := s.queries.LeaseListPendingCancelsByDispatcher(ctx, s.db, dispatcherID)
+	if err != nil {
+		return nil, fmt.Errorf("list pending cancels: %w", err)
+	}
+
+	cancels := make([]domain.LeaseCancel, 0, len(rows))
+	for _, row := range rows {
+		cancels = append(cancels, domain.LeaseCancel{
+			WorkerID: row.WorkerID,
+			StreamID: row.StreamID,
+			Lease:    domain.Lease{RunID: row.RunID, Epoch: row.LeaseEpoch},
+		})
+	}
+
+	return cancels, nil
+}
+
 // Deregister ends the worker's session and puts the attempts it still holds back in the
 // queue, in one transaction. A drain is not the worker's fault, so they do not count as
 // lost; an attempt with a pending timeout cancel ends its Run instead. It returns

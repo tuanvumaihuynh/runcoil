@@ -11,7 +11,6 @@ import (
 
 	"github.com/spf13/pflag"
 
-	"github.com/runcoil/runcoil/internal/domain"
 	"github.com/runcoil/runcoil/internal/notifier"
 	"github.com/runcoil/runcoil/internal/store"
 )
@@ -146,11 +145,6 @@ func (c *Config) Validate() error {
 	return nil
 }
 
-// Canceller tells workers to stop attempts. The dispatcher is one.
-type Canceller interface {
-	SendCancels(ctx context.Context, cancels []domain.LeaseCancel)
-}
-
 // Service does what is due at a time: it moves Runs whose wait in run_delayed is over to
 // the queue, fails queued Runs past their start deadline, ends the sessions of dead
 // workers, makes the Runs of schedules whose tick has come, cancels attempts past their
@@ -169,7 +163,6 @@ type Service struct {
 	sessionStore   store.SessionStore
 	partitionStore store.PartitionStore
 	notifier       notifier.Notifier
-	canceller      Canceller
 
 	running  atomic.Bool
 	stopped  chan struct{}
@@ -189,7 +182,6 @@ func New(
 	sessionStore store.SessionStore,
 	partitionStore store.PartitionStore,
 	n notifier.Notifier,
-	canceller Canceller,
 ) *Service {
 	return &Service{
 		cfg:            cfg,
@@ -200,7 +192,6 @@ func New(
 		sessionStore:   sessionStore,
 		partitionStore: partitionStore,
 		notifier:       n,
-		canceller:      canceller,
 		stopped:        make(chan struct{}),
 	}
 }
@@ -524,9 +515,9 @@ func (s *Service) fireDueSchedules(ctx context.Context) {
 }
 
 // cancelTimedOutAttempts gives one batch of attempts past their Task's timeout a pending
-// cancel, then tells their workers. A failed batch is tried again at the next tick.
+// cancel. A failed batch is tried again at the next tick.
 func (s *Service) cancelTimedOutAttempts(ctx context.Context) {
-	cancels, err := s.runStore.RequestTimeoutCancels(ctx, batchSize)
+	n, err := s.runStore.RequestTimeoutCancels(ctx, batchSize)
 	if err != nil {
 		if ctx.Err() == nil {
 			s.logger.ErrorContext(ctx, "cancel timed out attempts failed", slog.Any("error", err))
@@ -535,12 +526,9 @@ func (s *Service) cancelTimedOutAttempts(ctx context.Context) {
 		return
 	}
 
-	if len(cancels) == 0 {
-		return
+	if n > 0 {
+		s.logger.InfoContext(ctx, "timed out attempts cancelled", slog.Int("runs", n))
 	}
-
-	s.logger.InfoContext(ctx, "timed out attempts cancelled", slog.Int("runs", len(cancels)))
-	s.canceller.SendCancels(ctx, cancels)
 }
 
 // finalizeUnackedCancels ends one batch of Runs whose worker did not answer their cancel

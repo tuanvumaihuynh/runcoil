@@ -19,7 +19,7 @@ type RunStore interface {
 	ExpireWaits(ctx context.Context, batchSize int) (int, error)
 	PromoteDueDelayed(ctx context.Context, batchSize int) (int, error)
 	ExpireStartDeadlines(ctx context.Context, batchSize int) (int, error)
-	RequestTimeoutCancels(ctx context.Context, batchSize int) ([]domain.LeaseCancel, error)
+	RequestTimeoutCancels(ctx context.Context, batchSize int) (int, error)
 	FinalizeUnackedCancels(ctx context.Context, grace time.Duration, batchSize int) (int, error)
 	FireDueSchedules(ctx context.Context, batchSize int) (domain.ScheduleTicks, error)
 	ListRuns(ctx context.Context, params ListRunsParams) ([]domain.RunSummary, error)

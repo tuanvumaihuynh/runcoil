@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -29,6 +30,8 @@ type fakeChannels struct {
 	lose      chan error
 	// drop ends every listen as soon as it is ready.
 	drop bool
+	// hang keeps every new listen from being ready.
+	hang atomic.Bool
 
 	mu      sync.Mutex
 	sends   []sent
@@ -63,6 +66,11 @@ func (f *fakeChannels) listen(ctx context.Context, params listenParams) error {
 
 	if f.listenErr != nil {
 		return f.listenErr
+	}
+
+	if f.hang.Load() {
+		<-ctx.Done()
+		return ctx.Err()
 	}
 
 	params.ready()
@@ -302,6 +310,21 @@ func TestListenFollowsTheSubscribedTopics(t *testing.T) {
 		require.Len(t, f.listened(), 2)
 		assert.Equal(t, []notifier.Topic{notifier.TopicEventInbox, notifier.TopicRunQueue}, f.listened()[1].topics)
 		assert.True(t, received(runs), "signals may have been missed between the two")
+	})
+}
+
+func TestListeningToANewTopicWakesTheOthersBeforeItConnects(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFakeChannels()
+		n := run(t, f)
+		runs := subscribe(t, n, notifier.TopicRunQueue)
+		received(runs)
+
+		f.hang.Store(true)
+		subscribe(t, n, notifier.TopicEventInbox)
+
+		assert.False(t, connected(t, n))
+		assert.True(t, received(runs))
 	})
 }
 

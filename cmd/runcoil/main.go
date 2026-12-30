@@ -11,6 +11,7 @@ import (
 
 	"github.com/runcoil/runcoil/internal/api"
 	"github.com/runcoil/runcoil/internal/build"
+	"github.com/runcoil/runcoil/internal/dashboard"
 	"github.com/runcoil/runcoil/internal/dispatcher"
 	"github.com/runcoil/runcoil/internal/log"
 	"github.com/runcoil/runcoil/internal/notifier"
@@ -20,6 +21,7 @@ import (
 	"github.com/runcoil/runcoil/internal/services/account"
 	"github.com/runcoil/runcoil/internal/services/apikey"
 	"github.com/runcoil/runcoil/internal/services/event"
+	"github.com/runcoil/runcoil/internal/services/partition"
 	"github.com/runcoil/runcoil/internal/services/project"
 	runservice "github.com/runcoil/runcoil/internal/services/run"
 	"github.com/runcoil/runcoil/internal/services/seed"
@@ -98,6 +100,11 @@ func run() error {
 		return fmt.Errorf("seed: %w", err)
 	}
 
+	partitionService := partition.New(logger, store)
+	if err := partitionService.Prepare(ctx); err != nil {
+		return fmt.Errorf("prepare partitions: %w", err)
+	}
+
 	cfg.Account.BootstrapAdminUsername = cfg.Seed.AdminUsername
 	cfg.Account.BootstrapAdminPassword = cfg.Seed.AdminPassword
 	accountService := account.New(cfg.Account, store, store, store)
@@ -124,10 +131,7 @@ func run() error {
 
 	cfg.Scheduler.WorkerTTL = cfg.Dispatcher.WorkerTTL
 	cfg.Scheduler.SessionMaxInactive = cfg.Account.SessionMaxInactive
-	schedulerService := scheduler.New(cfg.Scheduler, logger, store, store, store, store, store, wakeups)
-	if err := schedulerService.PreparePartitions(ctx); err != nil {
-		return fmt.Errorf("prepare partitions: %w", err)
-	}
+	schedulerService := scheduler.New(cfg.Scheduler, logger, store, store, store, store, partitionService, wakeups)
 
 	// The API serves the health checks of the whole process, so the probes call one port.
 	checks := healthutil.New()
@@ -146,6 +150,7 @@ func run() error {
 		workerService,
 		runService,
 		taskService,
+		dashboard.Handler(),
 	)
 	if err != nil {
 		return fmt.Errorf("new api service: %w", err)

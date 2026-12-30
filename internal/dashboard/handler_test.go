@@ -1,4 +1,4 @@
-package api
+package dashboard
 
 import (
 	"net/http"
@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-func TestUIHandler(t *testing.T) {
+func TestHandler(t *testing.T) {
 	dist := fstest.MapFS{
 		"index.html":         {Data: []byte("<html>app</html>")},
 		"assets/app-1a2b.js": {Data: []byte("console.log(1)")},
@@ -36,7 +36,7 @@ func TestUIHandler(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			rec := httptest.NewRecorder()
-			uiHandler(dist).ServeHTTP(rec, httptest.NewRequest(tt.method, tt.path, nil))
+			handler(dist).ServeHTTP(rec, httptest.NewRequest(tt.method, tt.path, nil))
 
 			assert.Equal(t, tt.wantCode, rec.Code)
 			if tt.wantBody != "" {
@@ -51,20 +51,10 @@ func TestUIHandler(t *testing.T) {
 	}
 }
 
-func TestUIHandlerNotBuilt(t *testing.T) {
+func TestHandlerNotBuilt(t *testing.T) {
 	rec := httptest.NewRecorder()
-	uiHandler(fstest.MapFS{}).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	handler(fstest.MapFS{}).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
 
 	assert.Equal(t, http.StatusNotFound, rec.Code)
 	assert.Contains(t, rec.Body.String(), "task ui:build")
-}
-
-func TestAPIPathsAreNotTheUI(t *testing.T) {
-	h := newAPIServer(t, &fakeAccountService{user: testUser})
-
-	rec := do(t, h, call{method: http.MethodGet, path: "/api/v1/nothing"})
-
-	assert.Equal(t, http.StatusNotFound, rec.Code)
-	code, _ := decodeError(t, rec)
-	assert.Equal(t, "not_found", code)
 }

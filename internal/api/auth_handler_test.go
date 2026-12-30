@@ -164,7 +164,7 @@ func newTestServer(t *testing.T, cfg Config, svc testServices) http.Handler {
 		svc.task = &fakeTaskService{}
 	}
 
-	s, err := New(cfg, slog.New(slog.DiscardHandler), healthutil.New(), svc.account, svc.user, svc.project, svc.apiKey, svc.worker, svc.run, svc.task)
+	s, err := New(cfg, slog.New(slog.DiscardHandler), healthutil.New(), svc.account, svc.user, svc.project, svc.apiKey, svc.worker, svc.run, svc.task, http.NotFoundHandler())
 	require.NoError(t, err)
 
 	return s.newHTTPServer().Handler

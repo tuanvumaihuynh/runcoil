@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -17,14 +16,13 @@ import (
 	"github.com/runcoil/runcoil/internal/api/gen"
 	"github.com/runcoil/runcoil/internal/api/middleware"
 	"github.com/runcoil/runcoil/internal/api/swagger"
+	"github.com/runcoil/runcoil/internal/health"
 	"github.com/runcoil/runcoil/internal/services"
 	"github.com/runcoil/runcoil/openapi"
 	"github.com/runcoil/runcoil/pkg/healthutil"
-	"github.com/runcoil/runcoil/ui"
 )
 
 const (
-	readyTimeout    = 2 * time.Second
 	shutdownTimeout = 10 * time.Second
 
 	sessionCookieName = "runcoil_session"
@@ -66,6 +64,8 @@ type Service struct {
 	workerService  services.WorkerService
 	runService     services.RunService
 	taskService    services.TaskService
+	// dashboardHandler serves every path outside the API.
+	dashboardHandler http.Handler
 
 	spec       *openapi3.T
 	operations map[string]middleware.Operation
@@ -86,6 +86,7 @@ func New(
 	workerService services.WorkerService,
 	runService services.RunService,
 	taskService services.TaskService,
+	dashboardHandler http.Handler,
 ) (*Service, error) {
 	spec, err := openapi3.NewLoader().LoadFromData(openapi.Spec)
 	if err != nil {
@@ -98,19 +99,20 @@ func New(
 	}
 
 	return &Service{
-		cfg:            cfg,
-		logger:         logger,
-		checks:         checks,
-		accountService: accountService,
-		userService:    userService,
-		projectService: projectService,
-		apiKeyService:  apiKeyService,
-		workerService:  workerService,
-		runService:     runService,
-		taskService:    taskService,
-		spec:           spec,
-		operations:     operations,
-		stopped:        make(chan struct{}),
+		cfg:              cfg,
+		logger:           logger,
+		checks:           checks,
+		accountService:   accountService,
+		userService:      userService,
+		projectService:   projectService,
+		apiKeyService:    apiKeyService,
+		workerService:    workerService,
+		runService:       runService,
+		taskService:      taskService,
+		dashboardHandler: dashboardHandler,
+		spec:             spec,
+		operations:       operations,
+		stopped:          make(chan struct{}),
 	}, nil
 }
 
@@ -160,10 +162,9 @@ func (s *Service) Stop() {
 
 func (s *Service) newHTTPServer() *http.Server {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /livez", s.livez)
-	mux.HandleFunc("GET /readyz", s.readyz)
+	health.Register(mux, s.logger, s.ready)
 	mux.Handle("/api/", s.apiHandler())
-	mux.Handle("/", uiHandler(ui.Dist()))
+	mux.Handle("/", s.dashboardHandler)
 
 	if s.cfg.Swagger {
 		swagger.Register(mux, openapi.Spec)
@@ -241,39 +242,12 @@ func (s *Service) newHandler() *handler {
 	}
 }
 
-func (s *Service) livez(w http.ResponseWriter, _ *http.Request) {
-	writeHealth(w, http.StatusOK, "ok")
-}
-
-func (s *Service) readyz(w http.ResponseWriter, r *http.Request) {
-	if isStopping(s.stopped) {
-		writeHealth(w, http.StatusServiceUnavailable, "shutting down")
-		return
-	}
-
-	ctx, cancel := context.WithTimeout(r.Context(), readyTimeout)
-	defer cancel()
-
-	if err := s.checks.Ready(ctx); err != nil {
-		s.logger.WarnContext(ctx, "readiness check failed", slog.Any("error", err))
-		writeHealth(w, http.StatusServiceUnavailable, "not ready")
-		return
-	}
-
-	writeHealth(w, http.StatusOK, "ok")
-}
-
-func isStopping(stopped <-chan struct{}) bool {
+func (s *Service) ready(ctx context.Context) error {
 	select {
-	case <-stopped:
-		return true
+	case <-s.stopped:
+		return errors.New("shutting down")
 	default:
-		return false
 	}
-}
 
-func writeHealth(w http.ResponseWriter, status int, body string) {
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.WriteHeader(status)
-	_, _ = io.WriteString(w, body)
+	return s.checks.Ready(ctx)
 }

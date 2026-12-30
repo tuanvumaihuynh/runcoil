@@ -1,0 +1,64 @@
+---
+title: Separate components
+description: How to run the Runcoil API, dispatcher, and scheduler as separate processes, which settings each one reads, and what they must share.
+sidebar:
+  order: 4
+---
+
+`runcoil` runs every part of the server in one process. Start with it: it is enough for most installations, and you can [run several of them](/reference/server-configuration/#several-servers) on one database.
+
+Run the parts separately when you want to give more machines to one of them, or to restart the API without disconnecting the workers. They only share the database.
+
+| Binary | What it does | Ports | How many |
+| --- | --- | --- | --- |
+| `runcoil-api` | The API of the dashboard | `api.port` | One or more |
+| `runcoil-dispatcher` | Holds the connections of the workers and gives them Runs. Answers `Invoke` and `SendEvent` of the SDK | `dispatcher.port`, `health.port` | One or more, behind a layer 4 load balancer |
+| `runcoil-scheduler` | Schedules, sleeps, retries, timeouts, Events, and retention | `health.port` | One or more |
+
+`runcoil-api` does not serve the dashboard itself. Only `runcoil` does.
+
+## Start them
+
+1. Run `runcoil-migrate`, and wait until it ends. The three binaries have no `auto-migrate`: on a database without the tables they exit with `relation "runs" does not exist`, or `"users"`.
+2. Start `runcoil-api`, `runcoil-dispatcher`, and `runcoil-scheduler`, in any order.
+3. Point the SDK at the dispatcher.
+
+Always run a scheduler. Without one, schedules do not fire, sleeps and retries do not end, and sent Events are not processed. After about three days, no new Run can be created, since the scheduler makes the daily partitions.
+
+Upgrade all of them together, after the migrations.
+
+## Settings
+
+Each binary reads only the settings it needs, with the names and defaults of [Server configuration](/reference/server-configuration/).
+
+| Settings | `runcoil-api` | `runcoil-dispatcher` | `runcoil-scheduler` |
+| --- | --- | --- | --- |
+| `log.*`, `postgres.*` | Yes | Yes | Yes |
+| `idempotency.window` | Yes | Yes | Yes |
+| `api.*`, `bootstrap.*`, `session.max-lifetime` | Yes | | |
+| `session.max-inactive` | Yes | | Yes |
+| `dispatcher.worker-ttl` | | Yes | Yes |
+| Other `dispatcher.*`, `retry.*` | | Yes | |
+| `run.max-lost-attempts` | | Yes | Yes |
+| `run.cancel-grace`, `scheduler.*`, `retention.*` | | | Yes |
+| `health.port` | | Yes | Yes |
+
+There is no `notifier.backend`: separate components always wake each other through PostgreSQL.
+
+### Shared values
+
+A setting that several binaries read must have the same value in each. The one to watch is `dispatcher.worker-ttl`: a scheduler with a shorter one than the dispatcher ends the sessions of live workers.
+
+Give every binary the same environment variables. A binary ignores the variables it does not know. A config file cannot be shared, because an unknown key in it is an error.
+
+### Health checks
+
+| Flag | Environment variable | Default | Meaning |
+| --- | --- | --- | --- |
+| `--health.port` | `HEALTH_PORT` | `8081` | Port of `/livez` and `/readyz` in `runcoil-dispatcher` and `runcoil-scheduler` |
+
+`runcoil-api` answers both on `api.port`. The load balancer of the workers must check `health.port` of each dispatcher. On one machine, give the dispatcher and the scheduler different ports.
+
+## Connections to PostgreSQL
+
+Each process has a pool of its own, of up to `postgres.max-conns` connections. The dispatcher and the scheduler open one more to hear the others. One of each opens up to 32 connections with the defaults. The scheduler needs only a few, so you can lower its `postgres.max-conns`.

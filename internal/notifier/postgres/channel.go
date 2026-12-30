@@ -76,7 +76,7 @@ func (n *Notifier) connectToChannels(ctx context.Context, topics []notifier.Topi
 	setupCtx, cancel := context.WithTimeout(ctx, connectTimeout)
 	defer cancel()
 
-	conn, err := pgx.ConnectConfig(setupCtx, n.pool.Config().ConnConfig)
+	conn, err := pgx.ConnectConfig(setupCtx, n.direct.Config().ConnConfig)
 	if err != nil {
 		return nil, fmt.Errorf("connect: %w", err)
 	}

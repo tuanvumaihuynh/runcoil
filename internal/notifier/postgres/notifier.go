@@ -33,6 +33,7 @@ var _ notifier.Notifier = (*Notifier)(nil)
 type Notifier struct {
 	logger *slog.Logger
 	pool   *pgxpool.Pool
+	direct *pgxpool.Pool
 	local  *inprocess.Notifier
 	// id tells the signals of this server from those of the others.
 	id string
@@ -54,11 +55,13 @@ type Notifier struct {
 	listenToOthers func(ctx context.Context, params listenParams) error
 }
 
-// NewNotifier creates the notifier. Until Run, signals stay in the process.
-func NewNotifier(logger *slog.Logger, pool *pgxpool.Pool) *Notifier {
+// NewNotifier creates the notifier, which sends on pool and listens on a connection to where
+// direct connects. Until Run, signals stay in the process.
+func NewNotifier(logger *slog.Logger, pool, direct *pgxpool.Pool) *Notifier {
 	n := &Notifier{
 		logger:   logger,
 		pool:     pool,
+		direct:   direct,
 		local:    inprocess.NewNotifier(),
 		id:       uuid.NewV7().String(),
 		pending:  make(map[notifier.Topic]struct{}),

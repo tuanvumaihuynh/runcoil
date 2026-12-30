@@ -35,7 +35,7 @@ func newFixture(t *testing.T) *fixture {
 	f := &fixture{
 		t:         t,
 		pool:      pool,
-		store:     postgres.NewStore(slog.New(slog.DiscardHandler), postgres.NewClient(pool), gen.Queries{}, inprocess.NewNotifier()),
+		store:     postgres.NewStore(slog.New(slog.DiscardHandler), postgres.NewClient(pool, pool), gen.Queries{}, inprocess.NewNotifier()),
 		projectID: uuid.NewV7(),
 		taskID:    uuid.NewV7(),
 		apiKeyID:  uuid.NewV7(),

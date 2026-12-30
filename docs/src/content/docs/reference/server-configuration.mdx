@@ -42,8 +42,14 @@ The server does not read a `.env` file. A duration is a Go duration, such as `10
 | `--postgres.db` | `POSTGRES_DB` | `postgres` | Database |
 | `--postgres.ssl-mode` | `POSTGRES_SSL_MODE` | `disable` | TLS mode: `disable`, `require`, or `verify-full` |
 | `--postgres.max-conns` | `POSTGRES_MAX_CONNS` | `10` | Most connections in the pool |
+| `--postgres.pooler-host` | `POSTGRES_POOLER_HOST` | | Host of a pooler in transaction mode. Empty for none |
+| `--postgres.pooler-port` | `POSTGRES_POOLER_PORT` | `6432` | Port of the pooler |
+| `--postgres.pooler-user` | `POSTGRES_POOLER_USER` | | User at the pooler. Empty for `postgres.user` |
+| `--postgres.pooler-password` | `POSTGRES_POOLER_PASSWORD` | | Password at the pooler. Empty for `postgres.password` |
+| `--postgres.pooler-db` | `POSTGRES_POOLER_DB` | | Name of the database at the pooler. Empty for `postgres.db` |
+| `--postgres.pooler-ssl-mode` | `POSTGRES_POOLER_SSL_MODE` | | TLS mode to the pooler, one of those of `postgres.ssl-mode`. Empty for the same |
 
-Connect the server directly to the primary, or through a pooler in session mode. Do not use a pooler in transaction mode, such as PgBouncer with `pool_mode = transaction`: migrations can fail, daily partitions may not be created, and servers do not wake each other.
+`postgres.host` must be the primary itself or a pooler in session mode, never a pooler in transaction mode. That one goes in `postgres.pooler-host`. With a pooler, `postgres.max-conns` counts the connections to it. See [Connection poolers](/reference/connection-poolers/).
 
 ### Several servers
 
@@ -51,7 +57,7 @@ Connect the server directly to the primary, or through a pooler in session mode.
 | --- | --- | --- | --- |
 | `--notifier.backend` | `NOTIFIER_BACKEND` | `postgres` | How servers wake each other for a new Run or Event. `postgres` uses `LISTEN` and `NOTIFY`. With `inprocess` a server wakes only itself, and the others find the work when they next look |
 
-With `postgres`, each server opens one connection besides its pool.
+With `postgres`, each server opens one connection to `postgres.host` besides its pool.
 
 ### Workers
 
@@ -133,6 +139,12 @@ postgres:
   db: postgres
   ssl_mode: disable
   max_conns: 10
+  pooler_host: ""
+  pooler_port: 6432
+  pooler_user: ""
+  pooler_password: ""
+  pooler_db: ""
+  pooler_ssl_mode: ""
 
 notifier:
   backend: postgres

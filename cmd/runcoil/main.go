@@ -56,28 +56,37 @@ func run() error {
 
 	logger := log.NewLogger(cfg.Log)
 
-	pool, err := postgres.NewPgxPool(ctx, cfg.Postgres)
+	direct, err := postgres.NewPgxPool(ctx, cfg.Postgres)
 	if err != nil {
 		return fmt.Errorf("new pgx pool: %w", err)
 	}
-	defer pool.Close()
+	defer direct.Close()
+
+	pool := direct
+	if cfg.PostgresPooler.Enabled() {
+		pool, err = postgres.NewPoolerPool(ctx, cfg.Postgres, cfg.PostgresPooler)
+		if err != nil {
+			return fmt.Errorf("new pooler pool: %w", err)
+		}
+		defer pool.Close()
+	}
 
 	if cfg.AutoMigrate {
 		logger.InfoContext(ctx, "running migrations")
 
-		if err := postgres.Migrate(pool); err != nil {
+		if err := postgres.Migrate(direct); err != nil {
 			return fmt.Errorf("run migrations: %w", err)
 		}
 	}
 
-	db := postgres.NewClient(pool)
+	db := postgres.NewClient(pool, direct)
 	queries := gen.Queries{}
 
 	manager := service.NewManager()
 
 	var wakeups notifier.Notifier = inprocess.NewNotifier()
 	if cfg.Notifier.Backend == notifier.BackendPostgres {
-		pgNotifier := notifierpostgres.NewNotifier(logger, pool)
+		pgNotifier := notifierpostgres.NewNotifier(logger, pool, direct)
 		manager.Add(pgNotifier.Run, pgNotifier.Stop)
 		wakeups = pgNotifier
 	}

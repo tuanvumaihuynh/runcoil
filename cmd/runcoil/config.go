@@ -19,16 +19,17 @@ import (
 
 // Config is the configuration of the server.
 type Config struct {
-	AutoMigrate bool
-	Log         log.Config
-	Postgres    postgres.Config
-	Notifier    notifier.Config
-	API         api.Config
-	Dispatcher  dispatcher.Config
-	Scheduler   scheduler.Config
-	Seed        seed.Config
-	Account     account.Config
-	Run         runservice.Config
+	AutoMigrate    bool
+	Log            log.Config
+	Postgres       postgres.Config
+	PostgresPooler postgres.PoolerConfig
+	Notifier       notifier.Config
+	API            api.Config
+	Dispatcher     dispatcher.Config
+	Scheduler      scheduler.Config
+	Seed           seed.Config
+	Account        account.Config
+	Run            runservice.Config
 }
 
 // RegisterFlags registers the flags of every section.
@@ -36,6 +37,7 @@ func (c *Config) RegisterFlags(fs *pflag.FlagSet) {
 	fs.BoolVar(&c.AutoMigrate, "auto-migrate", false, "Apply the pending migrations at boot.")
 	c.Log.RegisterFlags(fs)
 	c.Postgres.RegisterFlags(fs)
+	c.PostgresPooler.RegisterFlags(fs)
 	c.Notifier.RegisterFlags(fs)
 	c.API.RegisterFlags(fs)
 	c.Dispatcher.RegisterFlags(fs)
@@ -52,6 +54,10 @@ func (c *Config) Validate() error {
 	}
 
 	if err := c.Postgres.Validate(); err != nil {
+		return fmt.Errorf("postgres: %w", err)
+	}
+
+	if err := c.PostgresPooler.Validate(); err != nil {
 		return fmt.Errorf("postgres: %w", err)
 	}
 

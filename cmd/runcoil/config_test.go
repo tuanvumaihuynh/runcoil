@@ -40,6 +40,7 @@ func TestValidateNamesTheSection(t *testing.T) {
 	}{
 		{name: "log", modify: func(c *Config) { c.Log.Format = "xml" }, want: "log: format must be text or json"},
 		{name: "postgres", modify: func(c *Config) { c.Postgres.Port = 0 }, want: "postgres: port must be between 1 and 65535"},
+		{name: "postgres pooler", modify: func(c *Config) { c.PostgresPooler.User = "app" }, want: "postgres: pooler host is required when another pooler setting is set"},
 		{name: "notifier", modify: func(c *Config) { c.Notifier.Backend = "redis" }, want: "notifier: backend must be one of the following values: postgres, inprocess"},
 		{name: "api", modify: func(c *Config) { c.API.Port = 0 }, want: "api: port must be between 1 and 65535"},
 		{name: "dispatcher", modify: func(c *Config) { c.Dispatcher.ClaimInterval = 0 }, want: "dispatcher: claim interval must be greater than 0"},

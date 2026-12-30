@@ -89,7 +89,12 @@ func TestNotReadyWhenStoppedDuringTheChecks(t *testing.T) {
 				status <- res.StatusCode
 			}()
 
-			<-checking
+			select {
+			case <-checking:
+			case code := <-status:
+				require.Failf(t, "answered before the check ran", "status %d", code)
+			}
+
 			tt.stop(s, cancel)
 			assert.Eventually(t, func() bool {
 				conn, err := net.Dial("tcp", listener.Addr().String())

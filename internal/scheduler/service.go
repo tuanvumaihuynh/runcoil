@@ -317,18 +317,9 @@ func (s *Service) Run(ctx context.Context) error {
 		case <-waits.C:
 			s.expireWaits(ctx)
 		case <-events.C:
-			n := s.processEvents(ctx)
-			if n == batchSize {
-				events.Fire()
-			} else {
-				events.Next(ctx, n > 0)
-			}
+			s.pollEvents(ctx, events, false)
 		case <-sent:
-			if s.processEvents(ctx) == batchSize {
-				events.Fire()
-			} else {
-				events.Signal()
-			}
+			s.pollEvents(ctx, events, true)
 		case <-staleTasks.C:
 			s.archiveStaleTasks(ctx)
 		}
@@ -562,16 +553,12 @@ func (s *Service) finalizeUnackedCancels(ctx context.Context) {
 	}
 }
 
-// processEvents starts the triggered Runs and resumes the waiting Runs of one batch of sent
-// Events, and returns how many there were.
-func (s *Service) processEvents(ctx context.Context) int {
+// pollEvents starts the triggered Runs and resumes the waiting Runs of one batch of sent
+// Events, and sets when to look for the next one.
+func (s *Service) pollEvents(ctx context.Context, poll *notifier.PollTimer, signalled bool) {
 	processed, err := s.runStore.ProcessEvents(ctx, batchSize)
-	if err != nil {
-		if ctx.Err() == nil {
-			s.logger.ErrorContext(ctx, "process events failed", slog.Any("error", err))
-		}
-
-		return 0
+	if err != nil && ctx.Err() == nil {
+		s.logger.ErrorContext(ctx, "process events failed", slog.Any("error", err))
 	}
 
 	if processed.Events > 0 {
@@ -582,7 +569,15 @@ func (s *Service) processEvents(ctx context.Context) int {
 		)
 	}
 
-	return processed.Events
+	switch {
+	case processed.Events == batchSize:
+		poll.Fire()
+	case signalled:
+		poll.Signal()
+	default:
+		// After an error there may still be Events.
+		poll.Next(ctx, processed.Events > 0 || err != nil)
+	}
 }
 
 // expireWaits resumes one batch of Runs whose wait timed out. A failed batch is tried again

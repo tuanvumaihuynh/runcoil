@@ -34,7 +34,7 @@ func NewPollTimer(n Notifier, interval time.Duration) *PollTimer {
 	}
 }
 
-// Next starts the next wait after C fired. found is whether the loop found work.
+// Next starts the next wait after C fired. found is whether there was, or may be, work.
 func (p *PollTimer) Next(ctx context.Context, found bool) {
 	p.wait = max(p.interval, min(2*p.wait, maxPollWait))
 

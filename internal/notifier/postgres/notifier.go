@@ -239,6 +239,11 @@ func (n *Notifier) listen(ctx context.Context) {
 		if !down {
 			n.logger.WarnContext(ctx, "not listening to the other servers, their new work is found by looking", slog.Any("error", err))
 			down = true
+
+			// A subscriber that polls less often while connected must not finish a long wait.
+			for _, topic := range topics {
+				n.wakeLocal(ctx, topic)
+			}
 		}
 
 		if !readyAt.IsZero() && time.Since(readyAt) >= maxReconnectDelay {

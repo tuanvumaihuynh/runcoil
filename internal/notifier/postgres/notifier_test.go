@@ -316,6 +316,7 @@ func TestListenAgainAfterALostConnection(t *testing.T) {
 		f.lose <- errors.New("lost")
 		synctest.Wait()
 		assert.False(t, connected(t, n))
+		assert.True(t, received(ch), "the subscribers learn that the connection is lost")
 
 		time.Sleep(2 * firstReconnectDelay)
 		synctest.Wait()

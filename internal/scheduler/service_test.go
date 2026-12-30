@@ -36,6 +36,7 @@ type fakeRunStore struct {
 	processes   int
 	// eventBatches are the sizes ProcessEvents returns, one per call, then 0.
 	eventBatches []int
+	processErr   error
 	waitExpires  int
 	// keyBatches are the sizes DeleteExpiredIdempotencyKeys returns, one per call, then 0.
 	keyBatches []int
@@ -94,6 +95,10 @@ func (f *fakeRunStore) ProcessEvents(context.Context, int) (domain.ProcessedEven
 	defer f.mu.Unlock()
 
 	f.processes++
+	if f.processErr != nil {
+		return domain.ProcessedEvents{}, f.processErr
+	}
+
 	if len(f.eventBatches) == 0 {
 		return domain.ProcessedEvents{}, nil
 	}
@@ -542,21 +547,33 @@ type connectedNotifier struct{ *inprocess.Notifier }
 func (connectedNotifier) Connected(context.Context) (bool, error) { return true, nil }
 
 func TestIdleSlowsTheEventsButNotTheWaits(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		cfg := testConfig()
-		cfg.EventProcessInterval = 100 * time.Millisecond
-		runStore := &fakeRunStore{}
-		s := New(cfg, slog.New(slog.DiscardHandler), runStore, &fakeWorkerStore{}, &fakeTaskStore{}, &fakeSessionStore{}, &fakePartitionStore{}, connectedNotifier{inprocess.NewNotifier()})
-		done := make(chan error, 1)
-		go func() { done <- s.Run(t.Context()) }()
+	tests := []struct {
+		name string
+		err  error
+		want int
+	}{
+		{name: "idle", want: 13},
+		{name: "failing", err: errors.New("down"), want: 101},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				cfg := testConfig()
+				cfg.EventProcessInterval = 100 * time.Millisecond
+				runStore := &fakeRunStore{processErr: tt.err}
+				s := New(cfg, slog.New(slog.DiscardHandler), runStore, &fakeWorkerStore{}, &fakeTaskStore{}, &fakeSessionStore{}, &fakePartitionStore{}, connectedNotifier{inprocess.NewNotifier()})
+				done := make(chan error, 1)
+				go func() { done <- s.Run(t.Context()) }()
 
-		time.Sleep(10*time.Second + time.Millisecond)
-		s.Stop()
-		require.NoError(t, <-done)
+				time.Sleep(10*time.Second + time.Millisecond)
+				s.Stop()
+				require.NoError(t, <-done)
 
-		assert.Equal(t, 13, runStore.processes, "at the start, 4 while it slows down, then one a second")
-		assert.Equal(t, 100, runStore.waitExpires)
-	})
+				assert.Equal(t, tt.want, runStore.processes)
+				assert.Equal(t, 100, runStore.waitExpires)
+			})
+		})
+	}
 }
 
 func TestRunProcessesEventsAndExpiresWaits(t *testing.T) {

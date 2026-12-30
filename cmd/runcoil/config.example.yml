@@ -13,6 +13,9 @@ postgres:
   ssl_mode: disable
   max_conns: 10
 
+notifier:
+  backend: postgres
+
 api:
   port: 8080
   secure_cookie: false

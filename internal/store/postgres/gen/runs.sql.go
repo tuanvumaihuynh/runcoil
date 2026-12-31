@@ -475,7 +475,7 @@ func (q *Queries) RunListLastState(ctx context.Context, db DBTX, ids []uuid.UUID
 
 const runMarkStarted = `-- name: RunMarkStarted :exec
 UPDATE runs
-SET status = 'running', started_at = now()
+SET status = 'running', started_at = statement_timestamp()
 WHERE id = ANY ($1::uuid[]) AND status = 'queued'
 `
 

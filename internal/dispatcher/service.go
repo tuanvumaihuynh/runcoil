@@ -355,9 +355,8 @@ func (s *Service) isStopping() bool {
 }
 
 // claimAll claims queued Runs for every stream with free slots and pushes them, and reports
-// whether there were any. Streams with the same Tasks share their claims. After a claim that
-// leaves slots free, streams with only those Tasks are skipped. That claim may have passed
-// over Runs that another server had locked, which a later claim finds.
+// whether the queue had any, also when it could not claim them. Streams with the same Tasks
+// share their claims. Once the queue is empty, streams with only those Tasks are skipped.
 func (s *Service) claimAll(ctx context.Context) bool {
 	found := false
 	empty := make(map[uuid.UUID]struct{})
@@ -376,7 +375,7 @@ func (s *Service) claimAll(ctx context.Context) bool {
 		}
 
 		res, ok := s.claim(ctx, batch)
-		found = found || len(res.Assigns) > 0
+		found = found || len(res.Assigns) > 0 || (ok && !res.QueueEmpty)
 		if ok && res.QueueEmpty {
 			for _, id := range batch.taskIDs {
 				empty[id] = struct{}{}

@@ -209,7 +209,8 @@ type ClaimRunsResult struct {
 	// Fenced lists the workers that are no longer on their stream. It is empty when no Run
 	// was meant for such a worker.
 	Fenced []uuid.UUID
-	// QueueEmpty is true when a slot stayed free because the queue had no more Runs.
+	// QueueEmpty is true when a slot stayed free because the queue had no more Runs. It is
+	// false when claims of other servers held some, which may stay queued.
 	QueueEmpty bool
 }
 

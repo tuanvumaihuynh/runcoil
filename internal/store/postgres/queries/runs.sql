@@ -1,6 +1,6 @@
 -- name: RunMarkStarted :exec
 UPDATE runs
-SET status = 'running', started_at = now()
+SET status = 'running', started_at = statement_timestamp()
 WHERE id = ANY (@ids::uuid[]) AND status = 'queued';
 
 -- name: RunListForAssign :many

@@ -3,6 +3,7 @@ package dispatcher
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"sync"
@@ -316,6 +317,7 @@ func TestClaimAllEndsTheStreamsOfAFailedClaim(t *testing.T) {
 
 func TestClaimAllEndsOnlyTheFencedStream(t *testing.T) {
 	fenced, live := newStream(uuid.New(), 1, 1, 1), newStream(uuid.New(), 1, 1, 1)
+	fenced.taskIDs, live.taskIDs = []uuid.UUID{uuid.Nil()}, []uuid.UUID{uuid.Nil()}
 	s := newStreamService(t, &streamStore{claim: func(domain.ClaimRunsParams) (domain.ClaimRunsResult, error) {
 		return domain.ClaimRunsResult{
 			Assigns: map[uuid.UUID][]domain.Assign{live.workerID: {assign()}},
@@ -382,6 +384,29 @@ func TestClaimAllSharesTheClaims(t *testing.T) {
 			s.claimAll(t.Context())
 
 			assert.Equal(t, tt.want, streams)
+		})
+	}
+}
+
+func TestClaimAllKeepsLookingForRunsItCouldNotClaim(t *testing.T) {
+	for _, queueEmpty := range []bool{true, false} {
+		t.Run(fmt.Sprintf("queue empty %v", queueEmpty), func(t *testing.T) {
+			claims := 0
+			s := newStreamService(t, &streamStore{claim: func(domain.ClaimRunsParams) (domain.ClaimRunsResult, error) {
+				claims++
+				return domain.ClaimRunsResult{QueueEmpty: queueEmpty}, nil
+			}})
+			taskIDs := []uuid.UUID{uuid.New()}
+			for range 2 {
+				st := newStream(uuid.New(), maxSlotsPerClaim, maxSlotsPerClaim, 1)
+				st.taskIDs = taskIDs
+				s.put(st)
+			}
+
+			found := s.claimAll(t.Context())
+
+			assert.Equal(t, !queueEmpty, found)
+			assert.Equal(t, map[bool]int{true: 1, false: 2}[queueEmpty], claims)
 		})
 	}
 }

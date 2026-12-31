@@ -22,7 +22,7 @@ WITH oldest AS (
         SELECT run_id, ready_at
         FROM run_queue
         WHERE task_id = t.task_id
-          AND (start_deadline_at IS NULL OR start_deadline_at > now())
+          AND (start_deadline_at IS NULL OR start_deadline_at > statement_timestamp())
         ORDER BY ready_at
         LIMIT $2::integer
     ) o
@@ -52,9 +52,9 @@ WITH oldest AS (
     WHERE run_id = ANY (ARRAY(SELECT d.run_id FROM dealt d JOIN live ON live.id = d.worker_id))
     RETURNING run_id, project_id, task_id, retry_step_id, retry_count, lost_count
 ), leased AS (
-    INSERT INTO run_leases (run_id, project_id, task_id, worker_id, timeout_at, retry_step_id, retry_count, lost_count)
-    SELECT m.run_id, m.project_id, m.task_id, d.worker_id,
-           now() + (SELECT r.config ->> 'timeout' FROM runs r WHERE r.id = m.run_id)::interval,
+    INSERT INTO run_leases (run_id, project_id, task_id, worker_id, started_at, timeout_at, retry_step_id, retry_count, lost_count)
+    SELECT m.run_id, m.project_id, m.task_id, d.worker_id, statement_timestamp(),
+           statement_timestamp() + (SELECT r.config ->> 'timeout' FROM runs r WHERE r.id = m.run_id)::interval,
            m.retry_step_id, m.retry_count, m.lost_count
     FROM moved m
     JOIN dealt d ON d.run_id = m.run_id
@@ -88,6 +88,8 @@ type LeaseClaimRow struct {
 // attempt times out after the timeout in the Run's config, if any.
 // Each row has in candidates how many Runs it looked among. When no Run is picked, that row
 // is the only one, with a NULL run_id.
+// Times are of the statement, because one transaction may run it several times and see Runs
+// newer than now().
 // Only a worker still on one of @stream_ids gets its Runs. lease_epoch is NULL for a Run
 // dealt to any other, and it stays queued. FOR KEY SHARE conflicts only with FOR UPDATE: a
 // worker moving to another stream either waits for this claim to commit and then reconciles

@@ -385,8 +385,8 @@ func (s *Store) claimLeases(ctx context.Context, tx DB, params domain.ClaimRunsP
 		}
 
 		if len(refused) == 0 && picked < len(slots) {
-			if int(rows[0].Candidates) < maxCandidates {
-				claimed.queueEmpty = true
+			if candidates := int(rows[0].Candidates); candidates < maxCandidates {
+				claimed.queueEmpty = picked == candidates
 				break
 			}
 

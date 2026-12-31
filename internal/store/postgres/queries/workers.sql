@@ -26,19 +26,17 @@ WHERE id IN (
 )
 RETURNING id, task_ids, slots;
 
--- name: WorkerLockForClaim :one
--- FOR KEY SHARE conflicts only with FOR UPDATE: a worker moving to another stream either
--- waits for this claim to commit and then reconciles its leases, or makes this fence fail.
--- The heartbeat flush is a plain UPDATE and does not wait.
-SELECT w.id
-FROM workers w
-JOIN api_keys k ON k.id = w.api_key_id
-WHERE w.id = @id::uuid
-  AND w.dispatcher_id = @dispatcher_id::uuid
-  AND w.stream_id = @stream_id::uuid
-  AND w.ended_at IS NULL
-  AND k.revoked_at IS NULL
-FOR KEY SHARE OF w;
+-- name: WorkerListFenced :many
+-- The workers among @ids whose stream is no longer the one claimed for.
+SELECT v.id::uuid
+FROM (SELECT unnest(@ids::uuid[]) AS id, unnest(@stream_ids::uuid[]) AS stream_id) v
+WHERE NOT EXISTS (
+    SELECT 1
+    FROM workers w
+    JOIN api_keys k ON k.id = w.api_key_id
+    WHERE w.id = v.id AND w.stream_id = v.stream_id AND w.dispatcher_id = @dispatcher_id::uuid
+      AND w.ended_at IS NULL AND k.revoked_at IS NULL
+);
 
 -- name: WorkerFlushHeartbeats :exec
 UPDATE workers w

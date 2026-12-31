@@ -255,12 +255,23 @@ func TestIntegrationRetentionKeepsAMovingRun(t *testing.T) {
 		}
 	})
 
+	dispatcherID, streamID := uuid.NewV7(), uuid.NewV7()
+	f.exec(`INSERT INTO dispatchers (id) VALUES ($1)`, dispatcherID)
+	f.exec(`UPDATE workers SET dispatcher_id = $2, stream_id = $3 WHERE id = $1`, workerID, dispatcherID, streamID)
+
 	claim := func() domain.Lease {
-		rows, err := q.LeaseClaim(ctx, f.pool, gen.LeaseClaimParams{WorkerID: workerID, TaskIds: []uuid.UUID{f.taskID}, Slots: 1})
+		rows, err := q.LeaseClaim(ctx, f.pool, gen.LeaseClaimParams{
+			SlotWorkers:  []uuid.UUID{workerID},
+			StreamIds:    []uuid.UUID{streamID},
+			DispatcherID: dispatcherID,
+			TaskIds:      []uuid.UUID{f.taskID},
+			Candidates:   1,
+		})
 		require.NoError(t, err)
 		require.Len(t, rows, 1)
+		require.NotNil(t, rows[0].LeaseEpoch)
 
-		return domain.Lease{RunID: rows[0].RunID, Epoch: rows[0].LeaseEpoch}
+		return domain.Lease{RunID: rows[0].RunID, Epoch: *rows[0].LeaseEpoch}
 	}
 
 	deadline := time.Now().Add(2 * time.Second)

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -26,6 +27,10 @@ const shutdownTimeout = 10 * time.Second
 
 // cancelInterval is how often the dispatcher looks for cancels with no signal.
 const cancelInterval = time.Second
+
+// maxSlotsPerClaim bounds the Runs whose inputs one claim reads, and the streams that end
+// when it fails.
+const maxSlotsPerClaim = 200
 
 // Config is the port of the worker protocol, and the timing of the dispatcher and of the
 // worker sessions it holds.
@@ -350,62 +355,112 @@ func (s *Service) isStopping() bool {
 }
 
 // claimAll claims queued Runs for every stream with free slots and pushes them, and reports
-// whether there were any. After a claim that leaves slots free, later streams with only
-// those Tasks are skipped. That claim may have passed over Runs that another server had
-// locked, which a later claim finds.
+// whether there were any. Streams with the same Tasks share their claims. After a claim that
+// leaves slots free, streams with only those Tasks are skipped. That claim may have passed
+// over Runs that another server had locked, which a later claim finds.
 func (s *Service) claimAll(ctx context.Context) bool {
 	found := false
 	empty := make(map[uuid.UUID]struct{})
-	isEmpty := func(taskID uuid.UUID) bool {
-		_, ok := empty[taskID]
+	isEmpty := func(id uuid.UUID) bool {
+		_, ok := empty[id]
 		return ok
 	}
 
-	for _, c := range s.claimable() {
-		if !slices.ContainsFunc(c.taskIDs, func(id uuid.UUID) bool { return !isEmpty(id) }) {
+	for _, batch := range claimBatches(s.claimable()) {
+		if s.isStopping() {
+			break
+		}
+
+		if !slices.ContainsFunc(batch.taskIDs, func(id uuid.UUID) bool { return !isEmpty(id) }) {
 			continue
 		}
 
-		assigns, err := s.workerStore.ClaimRuns(ctx, domain.ClaimRunsParams{
-			WorkerID:     c.workerID,
-			DispatcherID: s.id,
-			StreamID:     c.streamID,
-			TaskIDs:      c.taskIDs,
-			Slots:        c.free,
-		})
-		if err != nil {
-			if errors.Is(err, domain.ErrStreamFenced) {
-				s.logger.InfoContext(ctx, "stream fenced",
-					slog.String("worker_id", c.workerID.String()),
-					slog.String("stream_id", c.streamID.String()),
-				)
-				s.end(c.workerID, c.streamID)
-
-				continue
-			}
-
-			// The claim may have committed before the error, so the worker reconnects and
-			// the reconcile puts what it was never sent back in the queue, counted as lost.
-			s.logger.ErrorContext(ctx, "claim runs failed, ending the stream",
-				slog.String("worker_id", c.workerID.String()),
-				slog.Any("error", err),
-			)
-			s.end(c.workerID, c.streamID)
-
-			continue
-		}
-
-		if len(assigns) < c.free {
-			for _, id := range c.taskIDs {
+		res, ok := s.claim(ctx, batch)
+		found = found || len(res.Assigns) > 0
+		if ok && res.QueueEmpty {
+			for _, id := range batch.taskIDs {
 				empty[id] = struct{}{}
 			}
 		}
-
-		found = found || len(assigns) > 0
-		s.push(ctx, c.workerID, c.streamID, assigns)
 	}
 
 	return found
+}
+
+// claim claims Runs for the streams of the batch and pushes them. It reports false after an
+// error.
+func (s *Service) claim(ctx context.Context, batch claimBatch) (domain.ClaimRunsResult, bool) {
+	res, err := s.workerStore.ClaimRuns(ctx, domain.ClaimRunsParams{
+		DispatcherID: s.id,
+		TaskIDs:      batch.taskIDs,
+		Streams:      batch.streams,
+	})
+	if err != nil {
+		// The claim may have committed before the error, so the workers reconnect and the
+		// reconcile puts what they were never sent back in the queue, counted as lost.
+		s.logger.ErrorContext(ctx, "claim runs failed, ending the streams",
+			slog.Int("streams", len(batch.streams)),
+			slog.Any("error", err),
+		)
+		for _, st := range batch.streams {
+			s.end(st.WorkerID, st.StreamID)
+		}
+
+		return domain.ClaimRunsResult{}, false
+	}
+
+	// Runs meant for them are still queued.
+	if len(res.Fenced) > 0 {
+		s.wakeClaim()
+	}
+
+	for _, st := range batch.streams {
+		if slices.Contains(res.Fenced, st.WorkerID) {
+			s.logger.InfoContext(ctx, "stream fenced",
+				slog.String("worker_id", st.WorkerID.String()),
+				slog.String("stream_id", st.StreamID.String()),
+			)
+			s.end(st.WorkerID, st.StreamID)
+
+			continue
+		}
+
+		s.push(ctx, st.WorkerID, st.StreamID, res.Assigns[st.WorkerID])
+	}
+
+	return res, true
+}
+
+// claimBatch is the streams of one claim. All have the same Tasks.
+type claimBatch struct {
+	taskIDs []uuid.UUID
+	streams []domain.ClaimStream
+	slots   int
+}
+
+// claimBatches puts streams with the same Tasks together, up to maxSlotsPerClaim. A stream
+// with more slots gets a batch of its own.
+func claimBatches(targets []claimTarget) []claimBatch {
+	var batches []claimBatch
+	last := make(map[string]int) // the batch being filled, by Tasks
+	for _, c := range targets {
+		var key strings.Builder
+		for _, id := range slices.SortedFunc(slices.Values(c.taskIDs), uuid.UUID.Compare) {
+			key.Write(id[:])
+		}
+
+		i, ok := last[key.String()]
+		if !ok || batches[i].slots+c.free > maxSlotsPerClaim {
+			i = len(batches)
+			last[key.String()] = i
+			batches = append(batches, claimBatch{taskIDs: c.taskIDs})
+		}
+
+		batches[i].streams = append(batches[i].streams, domain.ClaimStream{WorkerID: c.workerID, StreamID: c.streamID, Slots: c.free})
+		batches[i].slots += c.free
+	}
+
+	return batches
 }
 
 // flushHeartbeats writes the heartbeats received since the last flush.

@@ -1,32 +1,63 @@
 -- name: LeaseClaim :many
--- @slots rows at most per Task through (task_id, ready_at), then @slots in all. Rows
--- locked but not picked are released at COMMIT. A Run past its start deadline is never
--- claimed. The attempt times out after the timeout in the Run's config, if any.
+-- Claims one Run for each entry of @slot_workers: the oldest Run goes to the first worker in
+-- it. Reads the @candidates oldest Runs through (task_id, ready_at) with no lock, then locks
+-- from the oldest on until every slot has one, so that a claim of another server beside it
+-- passes over nothing it does not take. A Run past its start deadline is never claimed. The
+-- attempt times out after the timeout in the Run's config, if any.
+-- Only a worker still on one of @stream_ids gets its Runs. lease_epoch is NULL for a Run
+-- dealt to any other, and it stays queued. FOR KEY SHARE conflicts only with FOR UPDATE: a
+-- worker moving to another stream either waits for this claim to commit and then reconciles
+-- its leases, or gets nothing here. The heartbeat flush is a plain UPDATE and does not wait.
+-- The planner cannot know how few Runs these are. ANY (ARRAY(...)) and the subquery on runs
+-- keep it on the primary keys: a join may read all of run_queue or runs instead.
 WITH picked AS (
-    SELECT q.run_id
-    FROM unnest(@task_ids::uuid[]) AS t(task_id)
-    CROSS JOIN LATERAL (
-        SELECT run_id, ready_at
-        FROM run_queue
-        WHERE task_id = t.task_id
-          AND (start_deadline_at IS NULL OR start_deadline_at > now())
-        ORDER BY ready_at
-        LIMIT @slots::integer
-        FOR UPDATE SKIP LOCKED
-    ) q
-    ORDER BY q.ready_at
-    LIMIT @slots::integer
+    SELECT run_id, ready_at
+    FROM run_queue
+    WHERE run_id = ANY (ARRAY(
+        SELECT o.run_id
+        FROM unnest(@task_ids::uuid[]) AS t(task_id)
+        CROSS JOIN LATERAL (
+            SELECT run_id, ready_at
+            FROM run_queue
+            WHERE task_id = t.task_id
+              AND (start_deadline_at IS NULL OR start_deadline_at > now())
+            ORDER BY ready_at
+            LIMIT @candidates::integer
+        ) o
+        ORDER BY o.ready_at
+        LIMIT @candidates::integer
+    ))
+    ORDER BY ready_at
+    LIMIT cardinality(@slot_workers::uuid[])
+    FOR UPDATE SKIP LOCKED
+), dealt AS (
+    SELECT run_id, (@slot_workers::uuid[])[row_number() OVER (ORDER BY ready_at)] AS worker_id
+    FROM picked
+), live AS (
+    SELECT w.id
+    FROM workers w
+    WHERE w.id = ANY (ARRAY(SELECT worker_id FROM dealt))
+      AND w.stream_id = ANY (@stream_ids::uuid[])
+      AND w.dispatcher_id = @dispatcher_id::uuid
+      AND w.ended_at IS NULL
+      AND EXISTS (SELECT 1 FROM api_keys k WHERE k.id = w.api_key_id AND k.revoked_at IS NULL)
+    FOR KEY SHARE OF w SKIP LOCKED
 ), moved AS (
     DELETE FROM run_queue
-    WHERE run_id IN (SELECT run_id FROM picked)
+    WHERE run_id = ANY (ARRAY(SELECT d.run_id FROM dealt d JOIN live ON live.id = d.worker_id))
     RETURNING run_id, project_id, task_id, retry_step_id, retry_count, lost_count
+), leased AS (
+    INSERT INTO run_leases (run_id, project_id, task_id, worker_id, timeout_at, retry_step_id, retry_count, lost_count)
+    SELECT m.run_id, m.project_id, m.task_id, d.worker_id,
+           now() + (SELECT r.config ->> 'timeout' FROM runs r WHERE r.id = m.run_id)::interval,
+           m.retry_step_id, m.retry_count, m.lost_count
+    FROM moved m
+    JOIN dealt d ON d.run_id = m.run_id
+    RETURNING run_id, lease_epoch
 )
-INSERT INTO run_leases (run_id, project_id, task_id, worker_id, timeout_at, retry_step_id, retry_count, lost_count)
-SELECT m.run_id, m.project_id, m.task_id, @worker_id::uuid, now() + (r.config ->> 'timeout')::interval,
-       m.retry_step_id, m.retry_count, m.lost_count
-FROM moved m
-JOIN runs r ON r.id = m.run_id
-RETURNING run_id, lease_epoch;
+SELECT d.run_id, d.worker_id::uuid AS worker_id, l.lease_epoch
+FROM dealt d
+LEFT JOIN leased l ON l.run_id = d.run_id;
 
 -- name: LeaseReleaseUnknown :many
 -- Leases the worker did not report: it dropped the attempt, or never got it, so each

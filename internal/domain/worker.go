@@ -188,13 +188,29 @@ type AttachStreamResult struct {
 	TimedOut []Lease
 }
 
-// ClaimRunsParams claims up to Slots queued Runs of TaskIDs for the worker on the stream.
+// ClaimRunsParams claims queued Runs of TaskIDs for every stream at once.
 type ClaimRunsParams struct {
-	WorkerID     uuid.UUID
 	DispatcherID uuid.UUID
-	StreamID     uuid.UUID
 	TaskIDs      []uuid.UUID
-	Slots        int
+	Streams      []ClaimStream
+}
+
+// ClaimStream is a stream with free Slots.
+type ClaimStream struct {
+	WorkerID uuid.UUID
+	StreamID uuid.UUID
+	Slots    int
+}
+
+// ClaimRunsResult is what a claim gave each worker.
+type ClaimRunsResult struct {
+	// Assigns holds the claimed attempts by worker.
+	Assigns map[uuid.UUID][]Assign
+	// Fenced lists the workers that are no longer on their stream. It is empty when no Run
+	// was meant for such a worker.
+	Fenced []uuid.UUID
+	// QueueEmpty is true when a slot stayed free because the queue had no more Runs.
+	QueueEmpty bool
 }
 
 // ReleasedLeases is what Deregister did with the attempts a worker still held: back in

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -28,7 +29,7 @@ type streamStore struct {
 	// attached runs once the stream is in the map, before the attach returns.
 	attached func()
 	err      error
-	claim    func(domain.ClaimRunsParams) ([]domain.Assign, error)
+	claim    func(domain.ClaimRunsParams) (domain.ClaimRunsResult, error)
 	cancels  []domain.LeaseCancel
 }
 
@@ -51,11 +52,25 @@ func (f *streamStore) AttachStream(_ context.Context, params domain.AttachStream
 	return domain.AttachStreamResult{NotHeld: f.notHeld, TimedOut: f.timedOut}, nil
 }
 
-func (f *streamStore) ClaimRuns(_ context.Context, params domain.ClaimRunsParams) ([]domain.Assign, error) {
+func (f *streamStore) ClaimRuns(_ context.Context, params domain.ClaimRunsParams) (domain.ClaimRunsResult, error) {
 	return f.claim(params)
 }
 
 func (f *streamStore) BeatDispatcher(context.Context, uuid.UUID) error { return nil }
+
+// claimed is a claim that gave each stream up to n Runs.
+func claimed(params domain.ClaimRunsParams, n int) domain.ClaimRunsResult {
+	res := domain.ClaimRunsResult{Assigns: map[uuid.UUID][]domain.Assign{}}
+	for _, st := range params.Streams {
+		for range min(n, st.Slots) {
+			res.Assigns[st.WorkerID] = append(res.Assigns[st.WorkerID], assign())
+		}
+
+		res.QueueEmpty = res.QueueEmpty || n < st.Slots
+	}
+
+	return res
+}
 
 func newStreamService(t *testing.T, store store.WorkerStore) *Service {
 	t.Helper()
@@ -236,16 +251,16 @@ func TestASlotFreedDuringAClaimIsClaimed(t *testing.T) {
 
 	claims := make(chan int, 8)
 	first := true
-	s = newStreamService(t, &streamStore{claim: func(params domain.ClaimRunsParams) ([]domain.Assign, error) {
-		claims <- params.Slots
+	s = newStreamService(t, &streamStore{claim: func(params domain.ClaimRunsParams) (domain.ClaimRunsResult, error) {
+		claims <- params.Streams[0].Slots
 		if !first {
-			return nil, nil
+			return claimed(params, 0), nil
 		}
 
 		first = false
 		s.release(st.workerID, running)
 
-		return []domain.Assign{assign()}, nil
+		return claimed(params, 1), nil
 	}})
 	s.put(st)
 	start(t, s)
@@ -274,77 +289,122 @@ func TestEndWorkerEndsWhicheverStream(t *testing.T) {
 	assert.NotContains(t, s.streams, st.workerID)
 }
 
-func TestClaimAllEndsTheStream(t *testing.T) {
-	for _, claimErr := range []error{domain.ErrStreamFenced, errors.New("read assigns: timeout")} {
-		t.Run(claimErr.Error(), func(t *testing.T) {
-			store := &streamStore{claim: func(domain.ClaimRunsParams) ([]domain.Assign, error) { return nil, claimErr }}
-			s := newStreamService(t, store)
-			st := newStream(uuid.New(), 1, 1, 1)
-			s.put(st)
+func TestClaimAllEndsTheStreamsOfAFailedClaim(t *testing.T) {
+	failing, working := uuid.New(), uuid.New()
+	s := newStreamService(t, &streamStore{claim: func(params domain.ClaimRunsParams) (domain.ClaimRunsResult, error) {
+		if slices.Contains(params.TaskIDs, failing) {
+			return domain.ClaimRunsResult{}, errors.New("read assigns: timeout")
+		}
 
-			s.claimAll(context.Background())
-
-			assert.True(t, isEnded(st))
-		})
+		return claimed(params, 1), nil
+	}})
+	var streams []*stream
+	for _, taskID := range []uuid.UUID{failing, failing, working} {
+		st := newStream(uuid.New(), 1, 1, 1)
+		st.taskIDs = []uuid.UUID{taskID}
+		s.put(st)
+		streams = append(streams, st)
 	}
+
+	assert.True(t, s.claimAll(t.Context()))
+
+	assert.True(t, isEnded(streams[0]))
+	assert.True(t, isEnded(streams[1]))
+	assert.False(t, isEnded(streams[2]))
+	assert.Len(t, streams[2].out, 1)
+}
+
+func TestClaimAllEndsOnlyTheFencedStream(t *testing.T) {
+	fenced, live := newStream(uuid.New(), 1, 1, 1), newStream(uuid.New(), 1, 1, 1)
+	s := newStreamService(t, &streamStore{claim: func(domain.ClaimRunsParams) (domain.ClaimRunsResult, error) {
+		return domain.ClaimRunsResult{
+			Assigns: map[uuid.UUID][]domain.Assign{live.workerID: {assign()}},
+			Fenced:  []uuid.UUID{fenced.workerID},
+		}, nil
+	}})
+	s.put(fenced)
+	s.put(live)
+
+	s.claimAll(t.Context())
+
+	assert.True(t, isEnded(fenced))
+	assert.False(t, isEnded(live))
+	assert.Len(t, live.out, 1)
+	assert.Len(t, s.freed, 1, "the Run of the fenced stream is claimed again")
 }
 
 func TestClaimAllPushesTheAssigns(t *testing.T) {
 	var got domain.ClaimRunsParams
-	store := &streamStore{claim: func(params domain.ClaimRunsParams) ([]domain.Assign, error) {
+	s := newStreamService(t, &streamStore{claim: func(params domain.ClaimRunsParams) (domain.ClaimRunsResult, error) {
 		got = params
-		return []domain.Assign{assign()}, nil
-	}}
-	s := newStreamService(t, store)
+		return claimed(params, 1), nil
+	}})
 	st := newStream(uuid.New(), 2, 2, 2)
 	s.put(st)
 
 	s.claimAll(context.Background())
 
-	assert.Equal(t, 2, got.Slots)
+	assert.Equal(t, []domain.ClaimStream{{WorkerID: st.workerID, StreamID: st.id, Slots: 2}}, got.Streams)
 	assert.Equal(t, s.id, got.DispatcherID)
 	assert.Equal(t, 1, st.free())
 	assert.Len(t, st.out, 1)
 }
 
-func TestClaimAllAsksOnceForAnEmptyQueue(t *testing.T) {
-	shared, own, other := uuid.New(), uuid.New(), uuid.New()
+func TestClaimAllSharesTheClaims(t *testing.T) {
+	a, b, c := uuid.New(), uuid.New(), uuid.New()
 	tests := []struct {
 		name    string
 		tasks   [][]uuid.UUID
-		claimed int // of each stream's 2 free slots
-		want    int
+		slots   int
+		claimed int // of each stream's slots
+		want    []int
 	}{
-		{name: "the same task", tasks: [][]uuid.UUID{{shared}, {shared}, {shared}}, claimed: 1, want: 1},
-		{name: "a queue with more runs", tasks: [][]uuid.UUID{{shared}, {shared}, {shared}}, claimed: 2, want: 3},
-		{name: "different tasks", tasks: [][]uuid.UUID{{shared}, {own}}, want: 2},
-		{name: "some tasks in common", tasks: [][]uuid.UUID{{shared, own}, {shared, other}}, want: 2},
+		{name: "the same tasks", tasks: [][]uuid.UUID{{a, b}, {b, a}, {a, b}}, slots: 2, claimed: 1, want: []int{3}},
+		{name: "different tasks", tasks: [][]uuid.UUID{{a}, {b}}, slots: 2, want: []int{1, 1}},
+		{name: "some tasks in common", tasks: [][]uuid.UUID{{a, b}, {a, c}}, slots: 2, want: []int{1, 1}},
+		{name: "more slots than a claim takes", tasks: [][]uuid.UUID{{a}, {a}, {a}}, slots: maxSlotsPerClaim / 2, claimed: maxSlotsPerClaim / 2, want: []int{2, 1}},
+		{name: "a stream above the limit", tasks: [][]uuid.UUID{{a}, {a}}, slots: maxSlotsPerClaim + 1, claimed: maxSlotsPerClaim + 1, want: []int{1, 1}},
+		{name: "an empty queue is asked once", tasks: [][]uuid.UUID{{a}, {a}, {a}}, slots: maxSlotsPerClaim, claimed: 1, want: []int{1}},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			claims := 0
-			s := newStreamService(t, &streamStore{claim: func(domain.ClaimRunsParams) ([]domain.Assign, error) {
-				claims++
-
-				var assigns []domain.Assign
-				for range tt.claimed {
-					assigns = append(assigns, assign())
-				}
-
-				return assigns, nil
+			var streams []int
+			s := newStreamService(t, &streamStore{claim: func(params domain.ClaimRunsParams) (domain.ClaimRunsResult, error) {
+				streams = append(streams, len(params.Streams))
+				return claimed(params, tt.claimed), nil
 			}})
 			for _, taskIDs := range tt.tasks {
-				st := newStream(uuid.New(), 2, 2, 2)
+				st := newStream(uuid.New(), tt.slots, tt.slots, tt.slots)
 				st.taskIDs = taskIDs
 				s.put(st)
 			}
 
-			s.claimAll(context.Background())
+			s.claimAll(t.Context())
 
-			assert.Equal(t, tt.want, claims)
+			assert.Equal(t, tt.want, streams)
 		})
 	}
+}
+
+func TestClaimAllStopsWithTheService(t *testing.T) {
+	claims := 0
+	var s *Service
+	s = newStreamService(t, &streamStore{claim: func(params domain.ClaimRunsParams) (domain.ClaimRunsResult, error) {
+		claims++
+		s.Stop()
+
+		return claimed(params, 1), nil
+	}})
+	for range 3 {
+		st := newStream(uuid.New(), 1, 1, 1)
+		st.taskIDs = []uuid.UUID{uuid.New()}
+		s.put(st)
+	}
+
+	s.claimAll(t.Context())
+
+	assert.Equal(t, 1, claims)
 }
 
 type connectedNotifier struct{ *inprocess.Notifier }
@@ -355,13 +415,13 @@ func TestIdleSlowsTheClaims(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var claims []time.Duration
 		start := time.Now()
-		s := newStreamService(t, &streamStore{claim: func(domain.ClaimRunsParams) ([]domain.Assign, error) {
+		s := newStreamService(t, &streamStore{claim: func(params domain.ClaimRunsParams) (domain.ClaimRunsResult, error) {
 			claims = append(claims, time.Since(start))
 			if len(claims) == 6 {
-				return []domain.Assign{assign()}, nil
+				return claimed(params, 1), nil
 			}
 
-			return nil, nil
+			return claimed(params, 0), nil
 		}})
 		s.cfg.ClaimInterval = 100 * time.Millisecond
 		s.notifier = connectedNotifier{inprocess.NewNotifier()}
@@ -387,12 +447,12 @@ func TestIdleSlowsTheClaims(t *testing.T) {
 }
 
 func TestAQueuedRunIsClaimedBeforeTheNextTick(t *testing.T) {
-	claimed := make(chan struct{}, 8)
+	asked := make(chan struct{}, 8)
 	n := inprocess.NewNotifier()
 	cfg := Config{Port: 7070, ClaimInterval: time.Hour, HeartbeatInterval: time.Hour, WorkerTTL: 2 * time.Hour}
-	s := New(cfg, slog.New(slog.DiscardHandler), &streamStore{claim: func(domain.ClaimRunsParams) ([]domain.Assign, error) {
-		claimed <- struct{}{}
-		return nil, nil
+	s := New(cfg, slog.New(slog.DiscardHandler), &streamStore{claim: func(domain.ClaimRunsParams) (domain.ClaimRunsResult, error) {
+		asked <- struct{}{}
+		return domain.ClaimRunsResult{}, nil
 	}}, nil, nil, n, nil, nil, nil)
 	s.put(newStream(uuid.New(), 1, 1, 1))
 	start(t, s)
@@ -400,7 +460,7 @@ func TestAQueuedRunIsClaimedBeforeTheNextTick(t *testing.T) {
 
 	for _, when := range []string{"at the start", "after a wake-up"} {
 		select {
-		case <-claimed:
+		case <-asked:
 		case <-time.After(5 * time.Second):
 			require.FailNow(t, "no claim "+when)
 		}
@@ -547,11 +607,11 @@ func TestACancelDoesNotWaitForAClaim(t *testing.T) {
 	var once sync.Once
 	s := newStreamService(t, &streamStore{
 		cancels: []domain.LeaseCancel{{WorkerID: st.workerID, StreamID: st.id, Lease: lease}},
-		claim: func(domain.ClaimRunsParams) ([]domain.Assign, error) {
+		claim: func(domain.ClaimRunsParams) (domain.ClaimRunsResult, error) {
 			once.Do(func() { close(claiming) })
 			<-unblock
 
-			return nil, nil
+			return domain.ClaimRunsResult{}, nil
 		},
 	})
 	start(t, s)

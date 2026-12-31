@@ -16,48 +16,88 @@ import (
 
 const leaseClaim = `-- name: LeaseClaim :many
 WITH picked AS (
-    SELECT q.run_id
-    FROM unnest($2::uuid[]) AS t(task_id)
-    CROSS JOIN LATERAL (
-        SELECT run_id, ready_at
-        FROM run_queue
-        WHERE task_id = t.task_id
-          AND (start_deadline_at IS NULL OR start_deadline_at > now())
-        ORDER BY ready_at
-        LIMIT $3::integer
-        FOR UPDATE SKIP LOCKED
-    ) q
-    ORDER BY q.ready_at
-    LIMIT $3::integer
+    SELECT run_id, ready_at
+    FROM run_queue
+    WHERE run_id = ANY (ARRAY(
+        SELECT o.run_id
+        FROM unnest($1::uuid[]) AS t(task_id)
+        CROSS JOIN LATERAL (
+            SELECT run_id, ready_at
+            FROM run_queue
+            WHERE task_id = t.task_id
+              AND (start_deadline_at IS NULL OR start_deadline_at > now())
+            ORDER BY ready_at
+            LIMIT $2::integer
+        ) o
+        ORDER BY o.ready_at
+        LIMIT $2::integer
+    ))
+    ORDER BY ready_at
+    LIMIT cardinality($3::uuid[])
+    FOR UPDATE SKIP LOCKED
+), dealt AS (
+    SELECT run_id, ($3::uuid[])[row_number() OVER (ORDER BY ready_at)] AS worker_id
+    FROM picked
+), live AS (
+    SELECT w.id
+    FROM workers w
+    WHERE w.id = ANY (ARRAY(SELECT worker_id FROM dealt))
+      AND w.stream_id = ANY ($4::uuid[])
+      AND w.dispatcher_id = $5::uuid
+      AND w.ended_at IS NULL
+      AND EXISTS (SELECT 1 FROM api_keys k WHERE k.id = w.api_key_id AND k.revoked_at IS NULL)
+    FOR KEY SHARE OF w SKIP LOCKED
 ), moved AS (
     DELETE FROM run_queue
-    WHERE run_id IN (SELECT run_id FROM picked)
+    WHERE run_id = ANY (ARRAY(SELECT d.run_id FROM dealt d JOIN live ON live.id = d.worker_id))
     RETURNING run_id, project_id, task_id, retry_step_id, retry_count, lost_count
+), leased AS (
+    INSERT INTO run_leases (run_id, project_id, task_id, worker_id, timeout_at, retry_step_id, retry_count, lost_count)
+    SELECT m.run_id, m.project_id, m.task_id, d.worker_id,
+           now() + (SELECT r.config ->> 'timeout' FROM runs r WHERE r.id = m.run_id)::interval,
+           m.retry_step_id, m.retry_count, m.lost_count
+    FROM moved m
+    JOIN dealt d ON d.run_id = m.run_id
+    RETURNING run_id, lease_epoch
 )
-INSERT INTO run_leases (run_id, project_id, task_id, worker_id, timeout_at, retry_step_id, retry_count, lost_count)
-SELECT m.run_id, m.project_id, m.task_id, $1::uuid, now() + (r.config ->> 'timeout')::interval,
-       m.retry_step_id, m.retry_count, m.lost_count
-FROM moved m
-JOIN runs r ON r.id = m.run_id
-RETURNING run_id, lease_epoch
+SELECT d.run_id, d.worker_id::uuid AS worker_id, l.lease_epoch
+FROM dealt d
+LEFT JOIN leased l ON l.run_id = d.run_id
 `
 
 type LeaseClaimParams struct {
-	WorkerID uuid.UUID
-	TaskIds  []uuid.UUID
-	Slots    int32
+	TaskIds      []uuid.UUID
+	Candidates   int32
+	SlotWorkers  []uuid.UUID
+	StreamIds    []uuid.UUID
+	DispatcherID uuid.UUID
 }
 
 type LeaseClaimRow struct {
 	RunID      uuid.UUID
-	LeaseEpoch int64
+	WorkerID   uuid.UUID
+	LeaseEpoch *int64
 }
 
-// @slots rows at most per Task through (task_id, ready_at), then @slots in all. Rows
-// locked but not picked are released at COMMIT. A Run past its start deadline is never
-// claimed. The attempt times out after the timeout in the Run's config, if any.
+// Claims one Run for each entry of @slot_workers: the oldest Run goes to the first worker in
+// it. Reads the @candidates oldest Runs through (task_id, ready_at) with no lock, then locks
+// from the oldest on until every slot has one, so that a claim of another server beside it
+// passes over nothing it does not take. A Run past its start deadline is never claimed. The
+// attempt times out after the timeout in the Run's config, if any.
+// Only a worker still on one of @stream_ids gets its Runs. lease_epoch is NULL for a Run
+// dealt to any other, and it stays queued. FOR KEY SHARE conflicts only with FOR UPDATE: a
+// worker moving to another stream either waits for this claim to commit and then reconciles
+// its leases, or gets nothing here. The heartbeat flush is a plain UPDATE and does not wait.
+// The planner cannot know how few Runs these are. ANY (ARRAY(...)) and the subquery on runs
+// keep it on the primary keys: a join may read all of run_queue or runs instead.
 func (q *Queries) LeaseClaim(ctx context.Context, db DBTX, arg LeaseClaimParams) ([]LeaseClaimRow, error) {
-	rows, err := db.Query(ctx, leaseClaim, arg.WorkerID, arg.TaskIds, arg.Slots)
+	rows, err := db.Query(ctx, leaseClaim,
+		arg.TaskIds,
+		arg.Candidates,
+		arg.SlotWorkers,
+		arg.StreamIds,
+		arg.DispatcherID,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -65,7 +105,7 @@ func (q *Queries) LeaseClaim(ctx context.Context, db DBTX, arg LeaseClaimParams)
 	items := []LeaseClaimRow{}
 	for rows.Next() {
 		var i LeaseClaimRow
-		if err := rows.Scan(&i.RunID, &i.LeaseEpoch); err != nil {
+		if err := rows.Scan(&i.RunID, &i.WorkerID, &i.LeaseEpoch); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

@@ -278,6 +278,45 @@ func (q *Queries) WorkerListEnded(ctx context.Context, db DBTX, arg WorkerListEn
 	return items, nil
 }
 
+const workerListFenced = `-- name: WorkerListFenced :many
+SELECT v.id::uuid
+FROM (SELECT unnest($1::uuid[]) AS id, unnest($2::uuid[]) AS stream_id) v
+WHERE NOT EXISTS (
+    SELECT 1
+    FROM workers w
+    JOIN api_keys k ON k.id = w.api_key_id
+    WHERE w.id = v.id AND w.stream_id = v.stream_id AND w.dispatcher_id = $3::uuid
+      AND w.ended_at IS NULL AND k.revoked_at IS NULL
+)
+`
+
+type WorkerListFencedParams struct {
+	Ids          []uuid.UUID
+	StreamIds    []uuid.UUID
+	DispatcherID uuid.UUID
+}
+
+// The workers among @ids whose stream is no longer the one claimed for.
+func (q *Queries) WorkerListFenced(ctx context.Context, db DBTX, arg WorkerListFencedParams) ([]uuid.UUID, error) {
+	rows, err := db.Query(ctx, workerListFenced, arg.Ids, arg.StreamIds, arg.DispatcherID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var v_id uuid.UUID
+		if err := rows.Scan(&v_id); err != nil {
+			return nil, err
+		}
+		items = append(items, v_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const workerListLive = `-- name: WorkerListLive :many
 SELECT id, app, task_ids, slots, connected_at, heartbeat_at, ended_at, end_reason
 FROM workers
@@ -379,32 +418,4 @@ func (q *Queries) WorkerListLiveByTask(ctx context.Context, db DBTX, arg WorkerL
 		return nil, err
 	}
 	return items, nil
-}
-
-const workerLockForClaim = `-- name: WorkerLockForClaim :one
-SELECT w.id
-FROM workers w
-JOIN api_keys k ON k.id = w.api_key_id
-WHERE w.id = $1::uuid
-  AND w.dispatcher_id = $2::uuid
-  AND w.stream_id = $3::uuid
-  AND w.ended_at IS NULL
-  AND k.revoked_at IS NULL
-FOR KEY SHARE OF w
-`
-
-type WorkerLockForClaimParams struct {
-	ID           uuid.UUID
-	DispatcherID uuid.UUID
-	StreamID     uuid.UUID
-}
-
-// FOR KEY SHARE conflicts only with FOR UPDATE: a worker moving to another stream either
-// waits for this claim to commit and then reconciles its leases, or makes this fence fail.
-// The heartbeat flush is a plain UPDATE and does not wait.
-func (q *Queries) WorkerLockForClaim(ctx context.Context, db DBTX, arg WorkerLockForClaimParams) (uuid.UUID, error) {
-	row := db.QueryRow(ctx, workerLockForClaim, arg.ID, arg.DispatcherID, arg.StreamID)
-	var id uuid.UUID
-	err := row.Scan(&id)
-	return id, err
 }

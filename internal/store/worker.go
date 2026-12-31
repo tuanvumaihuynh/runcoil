@@ -16,7 +16,7 @@ type WorkerStore interface {
 	AttachStream(ctx context.Context, params domain.AttachStreamParams) (domain.AttachStreamResult, error)
 	FlushHeartbeats(ctx context.Context, ids []uuid.UUID, beats []time.Time) error
 	BeatDispatcher(ctx context.Context, id uuid.UUID) error
-	ClaimRuns(ctx context.Context, params domain.ClaimRunsParams) ([]domain.Assign, error)
+	ClaimRuns(ctx context.Context, params domain.ClaimRunsParams) (domain.ClaimRunsResult, error)
 	// ListPendingCancels lists the cancels of the attempts whose workers have their stream
 	// on the dispatcher.
 	ListPendingCancels(ctx context.Context, dispatcherID uuid.UUID) ([]domain.LeaseCancel, error)

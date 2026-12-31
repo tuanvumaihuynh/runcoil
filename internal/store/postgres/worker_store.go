@@ -305,14 +305,7 @@ func (s *Store) ClaimRuns(ctx context.Context, params domain.ClaimRunsParams) (d
 		return domain.ClaimRunsResult{}, fmt.Errorf("claim in transaction: %w", err)
 	}
 
-	res := domain.ClaimRunsResult{QueueEmpty: claimed.queueEmpty}
-	if claimed.refused {
-		res.Fenced, err = s.listFenced(ctx, params)
-		if err != nil {
-			return domain.ClaimRunsResult{}, err
-		}
-	}
-
+	res := domain.ClaimRunsResult{Fenced: claimed.fenced, QueueEmpty: claimed.queueEmpty, RunsHeld: claimed.runsHeld}
 	if len(claimed.runIDs) == 0 {
 		return res, nil
 	}
@@ -335,8 +328,9 @@ type claimedLeases struct {
 	runIDs     []uuid.UUID
 	epochs     map[uuid.UUID]int64     // by Run
 	workers    map[uuid.UUID]uuid.UUID // by Run
-	refused    bool                    // a worker was not on its stream, or its row was locked
+	fenced     []uuid.UUID
 	queueEmpty bool
+	runsHeld   bool
 }
 
 // claimLeases asks once when nothing is in the way. It asks again for the slots still free
@@ -350,6 +344,7 @@ func (s *Store) claimLeases(ctx context.Context, tx DB, params domain.ClaimRunsP
 		streamIDs[i] = st.StreamID
 	}
 
+	served := make(map[uuid.UUID]bool)
 	slots := dealSlots(streams)
 	maxCandidates := claimCandidatesPerSlot * len(slots)
 	for len(slots) > 0 {
@@ -379,6 +374,7 @@ func (s *Store) claimLeases(ctx context.Context, tx DB, params domain.ClaimRunsP
 			}
 
 			taken[*r.WorkerID]++
+			served[*r.WorkerID] = true
 			claimed.runIDs = append(claimed.runIDs, *r.RunID)
 			claimed.epochs[*r.RunID] = *r.LeaseEpoch
 			claimed.workers[*r.RunID] = *r.WorkerID
@@ -386,14 +382,30 @@ func (s *Store) claimLeases(ctx context.Context, tx DB, params domain.ClaimRunsP
 
 		if len(refused) == 0 && picked < len(slots) {
 			if candidates := int(rows[0].Candidates); candidates < maxCandidates {
-				claimed.queueEmpty = picked == candidates
+				claimed.queueEmpty = true
+				claimed.runsHeld = picked < candidates
 				break
 			}
 
 			maxCandidates *= 4
 		}
 
-		claimed.refused = claimed.refused || len(refused) > 0
+		// All that are fenced at once: the Runs they were dealt stay locked until the commit.
+		if len(refused) > 0 {
+			fenced, err := s.listFenced(ctx, tx, params.DispatcherID, streams)
+			if err != nil {
+				return claimedLeases{}, err
+			}
+
+			for _, id := range fenced {
+				refused[id] = true
+				// A key revoked since then does not take back the Runs of this claim.
+				if !served[id] {
+					claimed.fenced = append(claimed.fenced, id)
+				}
+			}
+		}
+
 		streams = slices.DeleteFunc(streams, func(st domain.ClaimStream) bool { return refused[st.WorkerID] })
 		for i := range streams {
 			streams[i].Slots -= taken[streams[i].WorkerID]
@@ -405,14 +417,14 @@ func (s *Store) claimLeases(ctx context.Context, tx DB, params domain.ClaimRunsP
 	return claimed, nil
 }
 
-func (s *Store) listFenced(ctx context.Context, params domain.ClaimRunsParams) ([]uuid.UUID, error) {
-	fenced := gen.WorkerListFencedParams{DispatcherID: params.DispatcherID}
-	for _, st := range params.Streams {
+func (s *Store) listFenced(ctx context.Context, tx DB, dispatcherID uuid.UUID, streams []domain.ClaimStream) ([]uuid.UUID, error) {
+	fenced := gen.WorkerListFencedParams{DispatcherID: dispatcherID}
+	for _, st := range streams {
 		fenced.Ids = append(fenced.Ids, st.WorkerID)
 		fenced.StreamIds = append(fenced.StreamIds, st.StreamID)
 	}
 
-	ids, err := s.queries.WorkerListFenced(ctx, s.db, fenced)
+	ids, err := s.queries.WorkerListFenced(ctx, tx, fenced)
 	if err != nil {
 		return nil, fmt.Errorf("list fenced workers: %w", err)
 	}

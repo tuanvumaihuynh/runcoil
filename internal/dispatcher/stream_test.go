@@ -3,7 +3,6 @@ package dispatcher
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"slices"
 	"sync"
@@ -388,13 +387,24 @@ func TestClaimAllSharesTheClaims(t *testing.T) {
 	}
 }
 
-func TestClaimAllKeepsLookingForRunsItCouldNotClaim(t *testing.T) {
-	for _, queueEmpty := range []bool{true, false} {
-		t.Run(fmt.Sprintf("queue empty %v", queueEmpty), func(t *testing.T) {
+func TestClaimAllReportsRunsItCouldNotClaim(t *testing.T) {
+	tests := []struct {
+		name   string
+		res    domain.ClaimRunsResult
+		found  bool
+		claims int
+	}{
+		{name: "an empty queue", res: domain.ClaimRunsResult{QueueEmpty: true}, claims: 1},
+		{name: "runs held by another server", res: domain.ClaimRunsResult{QueueEmpty: true, RunsHeld: true}, found: true, claims: 1},
+		{name: "no worker could take one", res: domain.ClaimRunsResult{}, found: true, claims: 2},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
 			claims := 0
 			s := newStreamService(t, &streamStore{claim: func(domain.ClaimRunsParams) (domain.ClaimRunsResult, error) {
 				claims++
-				return domain.ClaimRunsResult{QueueEmpty: queueEmpty}, nil
+				return tt.res, nil
 			}})
 			taskIDs := []uuid.UUID{uuid.New()}
 			for range 2 {
@@ -403,10 +413,8 @@ func TestClaimAllKeepsLookingForRunsItCouldNotClaim(t *testing.T) {
 				s.put(st)
 			}
 
-			found := s.claimAll(t.Context())
-
-			assert.Equal(t, !queueEmpty, found)
-			assert.Equal(t, map[bool]int{true: 1, false: 2}[queueEmpty], claims)
+			assert.Equal(t, tt.found, s.claimAll(t.Context()))
+			assert.Equal(t, tt.claims, claims)
 		})
 	}
 }

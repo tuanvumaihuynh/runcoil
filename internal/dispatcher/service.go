@@ -24,6 +24,9 @@ import (
 // heartbeats to be written.
 const shutdownTimeout = 10 * time.Second
 
+// maxClaimsAtOnce leaves most of the default 10 connections to the calls of the workers.
+const maxClaimsAtOnce = 4
+
 // cancelInterval is how often the dispatcher looks for cancels with no signal.
 const cancelInterval = time.Second
 
@@ -352,60 +355,94 @@ func (s *Service) isStopping() bool {
 // claimAll claims queued Runs for every stream with free slots and pushes them, and reports
 // whether there were any. After a claim that leaves slots free, later streams with only
 // those Tasks are skipped. That claim may have passed over Runs that another server had
-// locked, which a later claim finds.
+// locked, which a later claim finds. While claims fill every slot, the queue is long, so the
+// next ones run at the same time.
 func (s *Service) claimAll(ctx context.Context) bool {
 	found := false
+	atOnce := 1
 	empty := make(map[uuid.UUID]struct{})
 	isEmpty := func(taskID uuid.UUID) bool {
 		_, ok := empty[taskID]
 		return ok
 	}
 
-	for _, c := range s.claimable() {
-		if !slices.ContainsFunc(c.taskIDs, func(id uuid.UUID) bool { return !isEmpty(id) }) {
-			continue
+	targets := s.claimable()
+	for len(targets) > 0 {
+		batch := make([]claimTarget, 0, atOnce)
+		for len(targets) > 0 && len(batch) < atOnce {
+			if c := targets[0]; slices.ContainsFunc(c.taskIDs, func(id uuid.UUID) bool { return !isEmpty(id) }) {
+				batch = append(batch, c)
+			}
+
+			targets = targets[1:]
 		}
 
-		assigns, err := s.workerStore.ClaimRuns(ctx, domain.ClaimRunsParams{
-			WorkerID:     c.workerID,
-			DispatcherID: s.id,
-			StreamID:     c.streamID,
-			TaskIDs:      c.taskIDs,
-			Slots:        c.free,
-		})
-		if err != nil {
-			if errors.Is(err, domain.ErrStreamFenced) {
-				s.logger.InfoContext(ctx, "stream fenced",
-					slog.String("worker_id", c.workerID.String()),
-					slog.String("stream_id", c.streamID.String()),
-				)
-				s.end(c.workerID, c.streamID)
+		claimed := make([]int, len(batch))
 
+		var wg sync.WaitGroup
+		for i, c := range batch {
+			wg.Go(func() { claimed[i] = s.claim(ctx, c) })
+		}
+		wg.Wait()
+
+		atOnce = maxClaimsAtOnce
+		for i, c := range batch {
+			found = found || claimed[i] > 0
+
+			if claimed[i] == c.free {
 				continue
 			}
 
-			// The claim may have committed before the error, so the worker reconnects and
-			// the reconcile puts what it was never sent back in the queue, counted as lost.
-			s.logger.ErrorContext(ctx, "claim runs failed, ending the stream",
-				slog.String("worker_id", c.workerID.String()),
-				slog.Any("error", err),
-			)
-			s.end(c.workerID, c.streamID)
+			atOnce = 1
 
-			continue
-		}
+			if claimed[i] < 0 {
+				continue
+			}
 
-		if len(assigns) < c.free {
 			for _, id := range c.taskIDs {
 				empty[id] = struct{}{}
 			}
 		}
-
-		found = found || len(assigns) > 0
-		s.push(ctx, c.workerID, c.streamID, assigns)
 	}
 
 	return found
+}
+
+// claim claims queued Runs for one stream, pushes them and returns how many there were, or
+// -1 when it failed.
+func (s *Service) claim(ctx context.Context, c claimTarget) int {
+	assigns, err := s.workerStore.ClaimRuns(ctx, domain.ClaimRunsParams{
+		WorkerID:     c.workerID,
+		DispatcherID: s.id,
+		StreamID:     c.streamID,
+		TaskIDs:      c.taskIDs,
+		Slots:        c.free,
+	})
+	if err != nil {
+		if errors.Is(err, domain.ErrStreamFenced) {
+			s.logger.InfoContext(ctx, "stream fenced",
+				slog.String("worker_id", c.workerID.String()),
+				slog.String("stream_id", c.streamID.String()),
+			)
+			s.end(c.workerID, c.streamID)
+
+			return -1
+		}
+
+		// The claim may have committed before the error, so the worker reconnects and
+		// the reconcile puts what it was never sent back in the queue, counted as lost.
+		s.logger.ErrorContext(ctx, "claim runs failed, ending the stream",
+			slog.String("worker_id", c.workerID.String()),
+			slog.Any("error", err),
+		)
+		s.end(c.workerID, c.streamID)
+
+		return -1
+	}
+
+	s.push(ctx, c.workerID, c.streamID, assigns)
+
+	return len(assigns)
 }
 
 // flushHeartbeats writes the heartbeats received since the last flush.

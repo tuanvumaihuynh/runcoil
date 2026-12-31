@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -323,9 +324,9 @@ func TestClaimAllAsksOnceForAnEmptyQueue(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			claims := 0
+			var claims atomic.Int64
 			s := newStreamService(t, &streamStore{claim: func(domain.ClaimRunsParams) ([]domain.Assign, error) {
-				claims++
+				claims.Add(1)
 
 				var assigns []domain.Assign
 				for range tt.claimed {
@@ -342,7 +343,52 @@ func TestClaimAllAsksOnceForAnEmptyQueue(t *testing.T) {
 
 			s.claimAll(context.Background())
 
-			assert.Equal(t, tt.want, claims)
+			assert.EqualValues(t, tt.want, claims.Load())
+		})
+	}
+}
+
+func TestClaimsRunAtOnceWhileTheQueueIsLong(t *testing.T) {
+	const claimTime = 10 * time.Millisecond
+
+	tests := []struct {
+		name    string
+		claimed int // of each stream's 2 free slots
+		err     error
+		want    []time.Duration
+	}{
+		{name: "every slot is filled", claimed: 2, want: []time.Duration{0, 1, 1, 1, 1, 2, 2}},
+		{name: "every claim fails", err: errors.New("connection refused"), want: []time.Duration{0, 1, 2, 3, 4, 5, 6}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var mu sync.Mutex
+				var starts []time.Duration
+				start := time.Now()
+				s := newStreamService(t, &streamStore{claim: func(domain.ClaimRunsParams) ([]domain.Assign, error) {
+					mu.Lock()
+					starts = append(starts, time.Since(start)/claimTime)
+					mu.Unlock()
+					time.Sleep(claimTime)
+
+					assigns := make([]domain.Assign, tt.claimed)
+					for i := range assigns {
+						assigns[i] = assign()
+					}
+
+					return assigns, tt.err
+				}})
+				for range tt.want {
+					st := newStream(uuid.New(), 2, 2, 2)
+					st.taskIDs = []uuid.UUID{uuid.New()}
+					s.put(st)
+				}
+
+				assert.Equal(t, tt.err == nil, s.claimAll(t.Context()))
+				assert.Equal(t, tt.want, starts)
+			})
 		})
 	}
 }

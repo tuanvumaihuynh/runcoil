@@ -261,17 +261,17 @@ func TestIntegrationRetentionKeepsAMovingRun(t *testing.T) {
 
 	claim := func() domain.Lease {
 		rows, err := q.LeaseClaim(ctx, f.pool, gen.LeaseClaimParams{
-			SlotWorkers:  []uuid.UUID{workerID},
-			StreamIds:    []uuid.UUID{streamID},
-			DispatcherID: dispatcherID,
-			TaskIds:      []uuid.UUID{f.taskID},
-			Candidates:   1,
+			SlotWorkers:   []uuid.UUID{workerID},
+			StreamIds:     []uuid.UUID{streamID},
+			DispatcherID:  dispatcherID,
+			TaskIds:       []uuid.UUID{f.taskID},
+			MaxCandidates: 1,
 		})
 		require.NoError(t, err)
 		require.Len(t, rows, 1)
 		require.NotNil(t, rows[0].LeaseEpoch)
 
-		return domain.Lease{RunID: rows[0].RunID, Epoch: *rows[0].LeaseEpoch}
+		return domain.Lease{RunID: *rows[0].RunID, Epoch: *rows[0].LeaseEpoch}
 	}
 
 	deadline := time.Now().Add(2 * time.Second)

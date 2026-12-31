@@ -275,52 +275,27 @@ func (s *Store) BeatDispatcher(ctx context.Context, id uuid.UUID) error {
 	return nil
 }
 
-// claimCandidatesPerSlot is how many Runs a claim looks among for each slot, so that it still
-// fills them when claims of other servers hold the oldest ones.
+// claimCandidatesPerSlot is how many Runs a claim first looks among for each slot, so that it
+// still fills them when claims of other servers hold the oldest ones.
 const claimCandidatesPerSlot = 2
 
 // ClaimRuns leases queued Runs to the workers in one transaction, then reads what their
 // attempts need. A worker whose row is locked, because it moves to another stream or ends,
 // gets nothing and is not in Fenced.
 func (s *Store) ClaimRuns(ctx context.Context, params domain.ClaimRunsParams) (domain.ClaimRunsResult, error) {
-	slotWorkers := dealSlots(params.Streams)
-	streamIDs := make([]uuid.UUID, len(params.Streams))
-	for i, st := range params.Streams {
-		streamIDs[i] = st.StreamID
-	}
-
-	epochs := make(map[uuid.UUID]int64)
-	workers := make(map[uuid.UUID]uuid.UUID)
-	var runIDs []uuid.UUID
-	refused := false
+	var claimed claimedLeases
 	err := s.db.WithTx(ctx, func(tx DB) error {
-		rows, err := s.queries.LeaseClaim(ctx, tx, gen.LeaseClaimParams{
-			SlotWorkers:  slotWorkers,
-			StreamIds:    streamIDs,
-			DispatcherID: params.DispatcherID,
-			TaskIds:      params.TaskIDs,
-			Candidates:   int32(claimCandidatesPerSlot * len(slotWorkers)), //nolint:gosec // Slots come from the worker rows, integers.
-		})
+		var err error
+		claimed, err = s.claimLeases(ctx, tx, params)
 		if err != nil {
-			return fmt.Errorf("claim runs: %w", err)
+			return err
 		}
 
-		for _, r := range rows {
-			if r.LeaseEpoch == nil {
-				refused = true
-				continue
-			}
-
-			runIDs = append(runIDs, r.RunID)
-			epochs[r.RunID] = *r.LeaseEpoch
-			workers[r.RunID] = r.WorkerID
-		}
-
-		if len(runIDs) == 0 {
+		if len(claimed.runIDs) == 0 {
 			return nil
 		}
 
-		if err := s.queries.RunMarkStarted(ctx, tx, runIDs); err != nil {
+		if err := s.queries.RunMarkStarted(ctx, tx, claimed.runIDs); err != nil {
 			return fmt.Errorf("mark runs started: %w", err)
 		}
 
@@ -330,30 +305,104 @@ func (s *Store) ClaimRuns(ctx context.Context, params domain.ClaimRunsParams) (d
 		return domain.ClaimRunsResult{}, fmt.Errorf("claim in transaction: %w", err)
 	}
 
-	res := domain.ClaimRunsResult{QueueEmpty: !refused && len(runIDs) < len(slotWorkers)}
-	if refused {
+	res := domain.ClaimRunsResult{QueueEmpty: claimed.queueEmpty}
+	if claimed.refused {
 		res.Fenced, err = s.listFenced(ctx, params)
 		if err != nil {
 			return domain.ClaimRunsResult{}, err
 		}
 	}
 
-	if len(runIDs) == 0 {
+	if len(claimed.runIDs) == 0 {
 		return res, nil
 	}
 
-	assigns, err := s.listAssigns(ctx, runIDs, epochs)
+	assigns, err := s.listAssigns(ctx, claimed.runIDs, claimed.epochs)
 	if err != nil {
 		return domain.ClaimRunsResult{}, fmt.Errorf("read assigns: %w", err)
 	}
 
 	res.Assigns = make(map[uuid.UUID][]domain.Assign)
 	for _, a := range assigns {
-		id := workers[a.Lease.RunID]
+		id := claimed.workers[a.Lease.RunID]
 		res.Assigns[id] = append(res.Assigns[id], a)
 	}
 
 	return res, nil
+}
+
+type claimedLeases struct {
+	runIDs     []uuid.UUID
+	epochs     map[uuid.UUID]int64     // by Run
+	workers    map[uuid.UUID]uuid.UUID // by Run
+	refused    bool                    // a worker was not on its stream, or its row was locked
+	queueEmpty bool
+}
+
+// claimLeases asks once when nothing is in the way. It asks again for the slots still free
+// without the workers that were refused, so that others get their Runs, and among more Runs
+// when claims of other servers hold some of those it looked at.
+func (s *Store) claimLeases(ctx context.Context, tx DB, params domain.ClaimRunsParams) (claimedLeases, error) {
+	claimed := claimedLeases{epochs: make(map[uuid.UUID]int64), workers: make(map[uuid.UUID]uuid.UUID)}
+	streams := slices.Clone(params.Streams)
+	streamIDs := make([]uuid.UUID, len(streams))
+	for i, st := range streams {
+		streamIDs[i] = st.StreamID
+	}
+
+	slots := dealSlots(streams)
+	maxCandidates := claimCandidatesPerSlot * len(slots)
+	for len(slots) > 0 {
+		rows, err := s.queries.LeaseClaim(ctx, tx, gen.LeaseClaimParams{
+			SlotWorkers:   slots,
+			StreamIds:     streamIDs,
+			DispatcherID:  params.DispatcherID,
+			TaskIds:       params.TaskIDs,
+			MaxCandidates: int32(maxCandidates), //nolint:gosec // It grows only while the queue holds as many Runs.
+		})
+		if err != nil {
+			return claimedLeases{}, fmt.Errorf("claim runs: %w", err)
+		}
+
+		refused := make(map[uuid.UUID]bool)
+		taken := make(map[uuid.UUID]int)
+		picked := 0
+		for _, r := range rows {
+			if r.RunID == nil || r.WorkerID == nil {
+				continue
+			}
+
+			picked++
+			if r.LeaseEpoch == nil {
+				refused[*r.WorkerID] = true
+				continue
+			}
+
+			taken[*r.WorkerID]++
+			claimed.runIDs = append(claimed.runIDs, *r.RunID)
+			claimed.epochs[*r.RunID] = *r.LeaseEpoch
+			claimed.workers[*r.RunID] = *r.WorkerID
+		}
+
+		if len(refused) == 0 && picked < len(slots) {
+			if int(rows[0].Candidates) < maxCandidates {
+				claimed.queueEmpty = true
+				break
+			}
+
+			maxCandidates *= 4
+		}
+
+		claimed.refused = claimed.refused || len(refused) > 0
+		streams = slices.DeleteFunc(streams, func(st domain.ClaimStream) bool { return refused[st.WorkerID] })
+		for i := range streams {
+			streams[i].Slots -= taken[streams[i].WorkerID]
+		}
+
+		slots = dealSlots(streams)
+	}
+
+	return claimed, nil
 }
 
 func (s *Store) listFenced(ctx context.Context, params domain.ClaimRunsParams) ([]uuid.UUID, error) {

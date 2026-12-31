@@ -409,11 +409,6 @@ func (s *Service) claim(ctx context.Context, batch claimBatch) (domain.ClaimRuns
 		return domain.ClaimRunsResult{}, false
 	}
 
-	// Runs meant for them are still queued.
-	if len(res.Fenced) > 0 {
-		s.wakeClaim()
-	}
-
 	for _, st := range batch.streams {
 		if slices.Contains(res.Fenced, st.WorkerID) {
 			s.logger.InfoContext(ctx, "stream fenced",

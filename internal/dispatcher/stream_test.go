@@ -330,7 +330,6 @@ func TestClaimAllEndsOnlyTheFencedStream(t *testing.T) {
 	assert.True(t, isEnded(fenced))
 	assert.False(t, isEnded(live))
 	assert.Len(t, live.out, 1)
-	assert.Len(t, s.freed, 1, "the Run of the fenced stream is claimed again")
 }
 
 func TestClaimAllPushesTheAssigns(t *testing.T) {

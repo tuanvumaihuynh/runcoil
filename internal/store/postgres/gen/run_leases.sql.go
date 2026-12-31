@@ -15,28 +15,28 @@ import (
 )
 
 const leaseClaim = `-- name: LeaseClaim :many
-WITH picked AS (
+WITH oldest AS (
+    SELECT o.run_id
+    FROM unnest($1::uuid[]) AS t(task_id)
+    CROSS JOIN LATERAL (
+        SELECT run_id, ready_at
+        FROM run_queue
+        WHERE task_id = t.task_id
+          AND (start_deadline_at IS NULL OR start_deadline_at > now())
+        ORDER BY ready_at
+        LIMIT $2::integer
+    ) o
+    ORDER BY o.ready_at
+    LIMIT $2::integer
+), picked AS (
     SELECT run_id, ready_at
     FROM run_queue
-    WHERE run_id = ANY (ARRAY(
-        SELECT o.run_id
-        FROM unnest($1::uuid[]) AS t(task_id)
-        CROSS JOIN LATERAL (
-            SELECT run_id, ready_at
-            FROM run_queue
-            WHERE task_id = t.task_id
-              AND (start_deadline_at IS NULL OR start_deadline_at > now())
-            ORDER BY ready_at
-            LIMIT $2::integer
-        ) o
-        ORDER BY o.ready_at
-        LIMIT $2::integer
-    ))
+    WHERE run_id = ANY (ARRAY(SELECT run_id FROM oldest))
     ORDER BY ready_at
     LIMIT cardinality($3::uuid[])
     FOR UPDATE SKIP LOCKED
 ), dealt AS (
-    SELECT run_id, ($3::uuid[])[row_number() OVER (ORDER BY ready_at)] AS worker_id
+    SELECT run_id, (($3::uuid[])[row_number() OVER (ORDER BY ready_at)])::uuid AS worker_id
     FROM picked
 ), live AS (
     SELECT w.id
@@ -60,30 +60,34 @@ WITH picked AS (
     JOIN dealt d ON d.run_id = m.run_id
     RETURNING run_id, lease_epoch
 )
-SELECT d.run_id, d.worker_id::uuid AS worker_id, l.lease_epoch
-FROM dealt d
+SELECT c.candidates, d.run_id, d.worker_id, l.lease_epoch
+FROM (SELECT count(*)::integer AS candidates FROM oldest) c
+LEFT JOIN dealt d ON true
 LEFT JOIN leased l ON l.run_id = d.run_id
 `
 
 type LeaseClaimParams struct {
-	TaskIds      []uuid.UUID
-	Candidates   int32
-	SlotWorkers  []uuid.UUID
-	StreamIds    []uuid.UUID
-	DispatcherID uuid.UUID
+	TaskIds       []uuid.UUID
+	MaxCandidates int32
+	SlotWorkers   []uuid.UUID
+	StreamIds     []uuid.UUID
+	DispatcherID  uuid.UUID
 }
 
 type LeaseClaimRow struct {
-	RunID      uuid.UUID
-	WorkerID   uuid.UUID
+	Candidates int32
+	RunID      *uuid.UUID
+	WorkerID   *uuid.UUID
 	LeaseEpoch *int64
 }
 
 // Claims one Run for each entry of @slot_workers: the oldest Run goes to the first worker in
-// it. Reads the @candidates oldest Runs through (task_id, ready_at) with no lock, then locks
+// it. Reads the @max_candidates oldest Runs through (task_id, ready_at) with no lock, then locks
 // from the oldest on until every slot has one, so that a claim of another server beside it
 // passes over nothing it does not take. A Run past its start deadline is never claimed. The
 // attempt times out after the timeout in the Run's config, if any.
+// Each row has in candidates how many Runs it looked among. When no Run is picked, that row
+// is the only one, with a NULL run_id.
 // Only a worker still on one of @stream_ids gets its Runs. lease_epoch is NULL for a Run
 // dealt to any other, and it stays queued. FOR KEY SHARE conflicts only with FOR UPDATE: a
 // worker moving to another stream either waits for this claim to commit and then reconciles
@@ -93,7 +97,7 @@ type LeaseClaimRow struct {
 func (q *Queries) LeaseClaim(ctx context.Context, db DBTX, arg LeaseClaimParams) ([]LeaseClaimRow, error) {
 	rows, err := db.Query(ctx, leaseClaim,
 		arg.TaskIds,
-		arg.Candidates,
+		arg.MaxCandidates,
 		arg.SlotWorkers,
 		arg.StreamIds,
 		arg.DispatcherID,
@@ -105,7 +109,12 @@ func (q *Queries) LeaseClaim(ctx context.Context, db DBTX, arg LeaseClaimParams)
 	items := []LeaseClaimRow{}
 	for rows.Next() {
 		var i LeaseClaimRow
-		if err := rows.Scan(&i.RunID, &i.WorkerID, &i.LeaseEpoch); err != nil {
+		if err := rows.Scan(
+			&i.Candidates,
+			&i.RunID,
+			&i.WorkerID,
+			&i.LeaseEpoch,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

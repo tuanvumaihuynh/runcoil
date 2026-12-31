@@ -108,6 +108,7 @@ func run() error {
 	eventService := event.New(cfg.Run.IdempotencyWindow, store)
 
 	cfg.Dispatcher.MaxLostAttempts = cfg.Scheduler.MaxLostAttempts
+	cfg.Dispatcher.MaxConns = int(cfg.Postgres.MaxConns)
 	dispatcherService := dispatcher.New(
 		cfg.Dispatcher,
 		logger,

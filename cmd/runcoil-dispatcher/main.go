@@ -61,6 +61,7 @@ func run() error {
 		return fmt.Errorf("prepare partitions: %w", err)
 	}
 
+	cfg.Dispatcher.MaxConns = int(cfg.Postgres.MaxConns)
 	dispatcherService := dispatcher.New(
 		cfg.Dispatcher,
 		logger,

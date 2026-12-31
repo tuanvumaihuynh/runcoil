@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -61,7 +62,7 @@ func (f *streamStore) BeatDispatcher(context.Context, uuid.UUID) error { return 
 func newStreamService(t *testing.T, store store.WorkerStore) *Service {
 	t.Helper()
 
-	cfg := Config{Port: 7070, ClaimInterval: time.Hour, HeartbeatInterval: time.Hour, WorkerTTL: 2 * time.Hour, MaxLostAttempts: 5}
+	cfg := Config{Port: 7070, ClaimInterval: time.Hour, HeartbeatInterval: time.Hour, WorkerTTL: 2 * time.Hour, MaxLostAttempts: 5, MaxConns: 10}
 	return New(cfg, slog.New(slog.DiscardHandler), store, nil, nil, inprocess.NewNotifier(), nil, nil, nil)
 }
 
@@ -352,13 +353,15 @@ func TestClaimsRunAtOnceWhileTheQueueIsLong(t *testing.T) {
 	const claimTime = 10 * time.Millisecond
 
 	tests := []struct {
-		name    string
-		claimed int // of each stream's 2 free slots
-		err     error
-		want    []time.Duration
+		name     string
+		maxConns int
+		err      error
+		want     []time.Duration
 	}{
-		{name: "every slot is filled", claimed: 2, want: []time.Duration{0, 1, 1, 1, 1, 2, 2}},
-		{name: "every claim fails", err: errors.New("connection refused"), want: []time.Duration{0, 1, 2, 3, 4, 5, 6}},
+		{name: "every slot is filled", maxConns: 10, want: []time.Duration{0, 1, 1, 2, 2, 2, 2, 3, 3}},
+		{name: "few connections", maxConns: 5, want: []time.Duration{0, 1, 1, 2, 2, 3, 3}},
+		{name: "one connection", maxConns: 1, want: []time.Duration{0, 1, 2}},
+		{name: "every claim fails", maxConns: 10, err: errors.New("connection refused"), want: []time.Duration{0, 1, 2, 3}},
 	}
 
 	for _, tt := range tests {
@@ -366,31 +369,141 @@ func TestClaimsRunAtOnceWhileTheQueueIsLong(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				var mu sync.Mutex
 				var starts []time.Duration
+				given := map[uuid.UUID][]domain.Assign{}
 				start := time.Now()
-				s := newStreamService(t, &streamStore{claim: func(domain.ClaimRunsParams) ([]domain.Assign, error) {
-					mu.Lock()
-					starts = append(starts, time.Since(start)/claimTime)
-					mu.Unlock()
-					time.Sleep(claimTime)
-
-					assigns := make([]domain.Assign, tt.claimed)
+				s := newStreamService(t, &streamStore{claim: func(params domain.ClaimRunsParams) ([]domain.Assign, error) {
+					assigns := make([]domain.Assign, params.Slots)
 					for i := range assigns {
 						assigns[i] = assign()
 					}
 
+					mu.Lock()
+					starts = append(starts, time.Since(start)/claimTime)
+					assert.NotContains(t, given, params.WorkerID, "a worker is claimed for twice")
+					given[params.WorkerID] = assigns
+					mu.Unlock()
+					time.Sleep(claimTime)
+
 					return assigns, tt.err
 				}})
-				for range tt.want {
-					st := newStream(uuid.New(), 2, 2, 2)
-					st.taskIDs = []uuid.UUID{uuid.New()}
-					s.put(st)
+				s.cfg.MaxConns = tt.maxConns
+
+				streams := make([]*stream, len(tt.want))
+				for i := range streams {
+					free := i%3 + 1
+					streams[i] = newStream(uuid.New(), free, free, free)
+					streams[i].taskIDs = []uuid.UUID{uuid.New()}
+					s.put(streams[i])
 				}
 
 				assert.Equal(t, tt.err == nil, s.claimAll(t.Context()))
 				assert.Equal(t, tt.want, starts)
+
+				for _, st := range streams {
+					require.Len(t, given[st.workerID], st.slots)
+					if tt.err != nil {
+						continue
+					}
+
+					for _, a := range given[st.workerID] {
+						assert.Equal(t, a.Lease, (<-st.out).Assign.Lease)
+					}
+				}
 			})
 		})
 	}
+}
+
+// lockingQueue is a queue whose claim, like the one of PostgreSQL, locks up to slots Runs of
+// every Task, skips the locked ones, and takes the oldest of its own.
+type lockingQueue struct {
+	mu     sync.Mutex
+	runs   []uuid.UUID // the Task of each queued Run, oldest first
+	locked map[int]bool
+}
+
+func (q *lockingQueue) claim(params domain.ClaimRunsParams) ([]domain.Assign, error) {
+	q.mu.Lock()
+	var mine []int
+	for _, taskID := range params.TaskIDs {
+		n := 0
+		for i, id := range q.runs {
+			if id == taskID && !q.locked[i] && n < params.Slots {
+				q.locked[i] = true
+				mine = append(mine, i)
+				n++
+			}
+		}
+	}
+	q.mu.Unlock()
+	time.Sleep(time.Millisecond)
+
+	q.mu.Lock()
+	defer q.mu.Unlock()
+
+	slices.Sort(mine)
+
+	var assigns []domain.Assign
+	for n, i := range mine {
+		if n < params.Slots {
+			q.runs[i] = uuid.Nil()
+			assigns = append(assigns, assign())
+		}
+
+		delete(q.locked, i)
+	}
+
+	return assigns, nil
+}
+
+func TestClaimsAtOnceLeaveNoRunBehind(t *testing.T) {
+	a, b := uuid.New(), uuid.New()
+	tests := []struct {
+		name  string
+		runs  []uuid.UUID
+		slots int
+	}{
+		{name: "as many runs as slots", runs: []uuid.UUID{a, a, b}, slots: 1},
+		{name: "a claim that is partly filled", runs: []uuid.UUID{a, a, a, a, b, b}, slots: 2},
+		{name: "many workers", runs: []uuid.UUID{a, b, a, a, b, b, a, b, a, a, b, a}, slots: 1},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				q := &lockingQueue{runs: slices.Clone(tt.runs), locked: map[int]bool{}}
+				s := newStreamService(t, &streamStore{claim: q.claim})
+				for range len(tt.runs) / tt.slots {
+					st := newStream(uuid.New(), tt.slots, tt.slots, tt.slots)
+					st.taskIDs = []uuid.UUID{a, b}
+					s.put(st)
+				}
+
+				assert.True(t, s.claimAll(t.Context()))
+				assert.Equal(t, make([]uuid.UUID, len(tt.runs)), q.runs, "a run stays in the queue while a slot is free")
+			})
+		})
+	}
+}
+
+func TestClaimAllStopsWithTheService(t *testing.T) {
+	claims := 0
+	var s *Service
+	s = newStreamService(t, &streamStore{claim: func(domain.ClaimRunsParams) ([]domain.Assign, error) {
+		claims++
+		s.Stop()
+
+		return []domain.Assign{assign()}, nil
+	}})
+	for range 3 {
+		st := newStream(uuid.New(), 1, 1, 1)
+		st.taskIDs = []uuid.UUID{uuid.New()}
+		s.put(st)
+	}
+
+	s.claimAll(t.Context())
+
+	assert.Equal(t, 1, claims)
 }
 
 type connectedNotifier struct{ *inprocess.Notifier }

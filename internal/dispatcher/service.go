@@ -24,9 +24,6 @@ import (
 // heartbeats to be written.
 const shutdownTimeout = 10 * time.Second
 
-// maxClaimsAtOnce leaves most of the default 10 connections to the calls of the workers.
-const maxClaimsAtOnce = 4
-
 // cancelInterval is how often the dispatcher looks for cancels with no signal.
 const cancelInterval = time.Second
 
@@ -41,6 +38,8 @@ type Config struct {
 	// Run whose worker dropped it without a result more often fails. It has no key of its
 	// own.
 	MaxLostAttempts int
+	// MaxConns is postgres.max-conns, which main copies here. It has no key of its own.
+	MaxConns int
 	// Retry is the policy of a failed Step whose Run and Step set none.
 	Retry RetryConfig
 }
@@ -355,8 +354,8 @@ func (s *Service) isStopping() bool {
 // claimAll claims queued Runs for every stream with free slots and pushes them, and reports
 // whether there were any. After a claim that leaves slots free, later streams with only
 // those Tasks are skipped. That claim may have passed over Runs that another server had
-// locked, which a later claim finds. While claims fill every slot, the queue is long, so the
-// next ones run at the same time.
+// locked, which a later claim finds. While claims fill every slot, the queue is long, so more
+// and more of them run at once.
 func (s *Service) claimAll(ctx context.Context) bool {
 	found := false
 	atOnce := 1
@@ -367,7 +366,7 @@ func (s *Service) claimAll(ctx context.Context) bool {
 	}
 
 	targets := s.claimable()
-	for len(targets) > 0 {
+	for len(targets) > 0 && !s.isStopping() {
 		batch := make([]claimTarget, 0, atOnce)
 		for len(targets) > 0 && len(batch) < atOnce {
 			if c := targets[0]; slices.ContainsFunc(c.taskIDs, func(id uuid.UUID) bool { return !isEmpty(id) }) {
@@ -385,7 +384,7 @@ func (s *Service) claimAll(ctx context.Context) bool {
 		}
 		wg.Wait()
 
-		atOnce = maxClaimsAtOnce
+		atOnce = min(2*atOnce, s.maxClaimsAtOnce())
 		for i, c := range batch {
 			found = found || claimed[i] > 0
 
@@ -395,17 +394,26 @@ func (s *Service) claimAll(ctx context.Context) bool {
 
 			atOnce = 1
 
-			if claimed[i] < 0 {
-				continue
-			}
-
-			for _, id := range c.taskIDs {
-				empty[id] = struct{}{}
+			switch {
+			case claimed[i] < 0:
+			case len(batch) > 1:
+				// A claim beside it locks more Runs than it takes, so it asks again alone.
+				c.free -= claimed[i]
+				targets = append(targets, c)
+			default:
+				for _, id := range c.taskIDs {
+					empty[id] = struct{}{}
+				}
 			}
 		}
 	}
 
 	return found
+}
+
+// maxClaimsAtOnce leaves at least half of the connections to the calls of the workers.
+func (s *Service) maxClaimsAtOnce() int {
+	return max(1, min(4, s.cfg.MaxConns/2))
 }
 
 // claim claims queued Runs for one stream, pushes them and returns how many there were, or

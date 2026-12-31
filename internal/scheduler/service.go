@@ -82,12 +82,27 @@ func (c *Config) RegisterFlags(fs *pflag.FlagSet) {
 		"How often waits past their timeout resume, and sent Events are looked for. A new Event also wakes the server, so it is usually processed sooner. While there are none and it hears the other servers, it looks for Events less often, down to once a second.")
 	fs.DurationVar(&c.CancelGrace, "run.cancel-grace", 30*time.Second,
 		"How long a worker has to stop a cancelled handler before the server ends the Run itself.")
-	fs.IntVar(&c.MaxLostAttempts, "run.max-lost-attempts", 5,
-		"How often a Run may lose its worker, which stopped while running it, before the Run fails with attempt_lost.")
+	RegisterMaxLostAttempts(fs, &c.MaxLostAttempts)
 	fs.DurationVar(&c.RetentionMaxAge, "retention.max-age", 30*24*time.Hour,
 		"How long Runs and Events are kept, counted from their creation. Steps go with their Run. Runs that have not ended stay.")
 	fs.DurationVar(&c.RetentionInterval, "retention.interval", time.Hour,
 		"How often the partitions of the next days are made and the expired ones dropped.")
+}
+
+// RegisterMaxLostAttempts declares the one key of the scheduler that the dispatcher also
+// needs.
+func RegisterMaxLostAttempts(fs *pflag.FlagSet, attempts *int) {
+	fs.IntVar(attempts, "run.max-lost-attempts", 5,
+		"How often a Run may lose its worker, which stopped while running it, before the Run fails with attempt_lost.")
+}
+
+// ValidateMaxLostAttempts checks run.max-lost-attempts.
+func ValidateMaxLostAttempts(attempts int) error {
+	if attempts < 0 || attempts > maxLostAttemptsCap {
+		return fmt.Errorf("max lost attempts must be between 0 and %d", maxLostAttemptsCap)
+	}
+
+	return nil
 }
 
 // Validate checks the configuration.
@@ -120,8 +135,8 @@ func (c *Config) Validate() error {
 		return errors.New("cancel grace must be greater than 0")
 	}
 
-	if c.MaxLostAttempts < 0 || c.MaxLostAttempts > maxLostAttemptsCap {
-		return fmt.Errorf("max lost attempts must be between 0 and %d", maxLostAttemptsCap)
+	if err := ValidateMaxLostAttempts(c.MaxLostAttempts); err != nil {
+		return err
 	}
 
 	if c.RetentionMaxAge < minRetentionMaxAge || c.RetentionMaxAge > maxRetentionMaxAge {

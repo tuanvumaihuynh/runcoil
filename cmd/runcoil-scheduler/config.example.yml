@@ -1,0 +1,46 @@
+log:
+  level: info
+  format: text
+
+postgres:
+  host: localhost
+  port: 5432
+  user: postgres
+  password: postgres
+  db: postgres
+  ssl_mode: disable
+  max_conns: 10
+  pooler_host: ""
+  pooler_port: 6432
+  pooler_user: ""
+  pooler_password: ""
+  pooler_db: ""
+  pooler_ssl_mode: ""
+
+health:
+  port: 8081
+
+dispatcher:
+  worker_ttl: 30s
+
+scheduler:
+  requeue_delayed_runs_interval: 100ms
+  start_deadline_check_interval: 1s
+  dead_worker_check_interval: 5s
+  schedule_check_interval: 1s
+  timeout_check_interval: 1s
+  event_process_interval: 100ms
+
+run:
+  cancel_grace: 30s
+  max_lost_attempts: 5
+
+session:
+  max_inactive: 168h0m0s
+
+idempotency:
+  window: 24h0m0s
+
+retention:
+  max_age: 720h0m0s
+  interval: 1h0m0s

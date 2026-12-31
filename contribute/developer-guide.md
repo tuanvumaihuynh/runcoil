@@ -103,6 +103,9 @@ The server listens on two ports:
 - `7070`, the dispatcher port, with the worker protocol, `runcoil.v1.WorkerService`,
   and the client API, `runcoil.v1.ClientService`, over HTTP/2 only
 
+`runcoil-api`, `runcoil-dispatcher` and `runcoil-scheduler` in `cmd/` run one part each.
+The last two answer the health checks on `health.port`, `8081`.
+
 ## Configuration
 
 Each key is a flag (`--postgres.host`), an environment variable with the same
@@ -119,4 +122,7 @@ Build the images from the root of the repository:
 ```sh
 docker build -f docker/runcoil/runcoil.dockerfile -t runcoil:local .
 docker build -f docker/runcoil/runcoil-migrate.dockerfile -t runcoil-migrate:local .
+docker build -f docker/runcoil/runcoil-api.dockerfile -t runcoil-api:local .
+docker build -f docker/runcoil/runcoil-dispatcher.dockerfile -t runcoil-dispatcher:local .
+docker build -f docker/runcoil/runcoil-scheduler.dockerfile -t runcoil-scheduler:local .
 ```

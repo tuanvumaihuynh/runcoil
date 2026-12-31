@@ -34,7 +34,13 @@ type Config struct {
 // RegisterFlags declares every key with its default and help text.
 func (c *Config) RegisterFlags(fs *pflag.FlagSet) {
 	fs.DurationVar(&c.SessionMaxLifetime, "session.max-lifetime", 30*24*time.Hour, "Longest time a dashboard session lasts.")
-	fs.DurationVar(&c.SessionMaxInactive, "session.max-inactive", 7*24*time.Hour, "Time without activity after which a dashboard session ends.")
+	RegisterSessionMaxInactive(fs, &c.SessionMaxInactive)
+}
+
+// RegisterSessionMaxInactive declares the one key of the section that the scheduler also
+// needs.
+func RegisterSessionMaxInactive(fs *pflag.FlagSet, maxInactive *time.Duration) {
+	fs.DurationVar(maxInactive, "session.max-inactive", 7*24*time.Hour, "Time without activity after which a dashboard session ends.")
 }
 
 // Validate checks the configuration.
@@ -43,9 +49,13 @@ func (c *Config) Validate() error {
 		return errors.New("max lifetime must be positive")
 	}
 
-	// A session records its activity at most once a minute, so a shorter limit would end
-	// sessions in use.
-	if c.SessionMaxInactive < minSessionMaxInactive {
+	return ValidateSessionMaxInactive(c.SessionMaxInactive)
+}
+
+// ValidateSessionMaxInactive checks session.max-inactive. A session records its activity at
+// most once a minute, so a shorter limit would end sessions in use.
+func ValidateSessionMaxInactive(maxInactive time.Duration) error {
+	if maxInactive < minSessionMaxInactive {
 		return errors.New("max inactive must be at least 5m")
 	}
 

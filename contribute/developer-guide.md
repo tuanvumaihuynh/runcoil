@@ -5,6 +5,7 @@
 - Go 1.27
 - [Task](https://taskfile.dev)
 - Docker, for Compose and the image
+- Node and pnpm, for the dashboard only: see `ui/README.md` for the versions
 
 The Go tools (golangci-lint, govulncheck, goose, buf) are pinned in `tools/go.mod` and run
 through `go tool`. Nothing else is installed globally.

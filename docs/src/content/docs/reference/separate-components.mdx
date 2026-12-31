@@ -21,7 +21,7 @@ Run the parts separately when you want to give more machines to one of them, or 
 ## Start them
 
 1. Run `runcoil-migrate`, and wait until it ends. `runcoil-api`, `runcoil-dispatcher`, and `runcoil-scheduler` have no `auto-migrate`: on a database without the tables they exit with `relation "runs" does not exist`, or `"users"`.
-2. Start `runcoil-api`, `runcoil-dispatcher`, `runcoil-scheduler`, and `runcoil-ui`, in any order.
+2. Start `runcoil-api`, `runcoil-dispatcher`, `runcoil-scheduler`, and `runcoil-ui`, in any order. Set `ui.api-url` when `runcoil-api` is on another machine or in another container.
 3. Point the SDK at the dispatcher, and your browser at `runcoil-ui`.
 
 Always run a scheduler. Without one, schedules do not fire, sleeps and retries do not end, and sent Events are not processed. After about three days, no new Run can be created, since the scheduler makes the daily partitions.
@@ -63,7 +63,7 @@ Give every binary the same environment variables. A binary ignores the variables
 
 Browsers need to reach only `runcoil-ui`. A proxy in front of it must keep the `Host` header, because the API refuses a change that comes from another origin.
 
-`/readyz` of `runcoil-ui` does not check the API. While the API is down, the files of the dashboard still load, but its pages show an error, because their requests get the status 502.
+`/readyz` of `runcoil-ui` does not check the API. While the API is down, the files of the dashboard still load, but every request to `/api` gets the status 502: the login page opens and signing in fails, and the other pages show an error.
 
 ### Health checks
 
